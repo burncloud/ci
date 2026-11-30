@@ -135,6 +135,16 @@ jobs:
             printf '%s\n' "$bad_out" >&2
             exit 1
           fi
+          if ! grep -Fq -- "protected: .github/workflows/ci.yml 命中规则 .github/" <<<"$bad_out"; then
+            echo "命中后应打印触发路径和规则。" >&2
+            printf '%s\n' "$bad_out" >&2
+            exit 1
+          fi
+          if ! grep -Fxq -- "::error::protected: .github/workflows/ci.yml 命中规则 .github/" <<<"$bad_out"; then
+            echo "GitHub 错误注释应写明触发路径和规则。" >&2
+            printf '%s\n' "$bad_out" >&2
+            exit 1
+          fi
           if ! grep -Fq "if: github.event_name == 'pull_request'" .github/workflows/protect.yml; then
             echo "protected-paths 必须只在 pull_request 上运行。" >&2
             exit 1
@@ -179,6 +189,28 @@ jobs:
           expect_fail 'spaced table' $'[ patch.crates-io ]\nfoo = { path = "v" }\n'
           expect_fail 'quoted table' $'[ "patch" . "crates-io" ]\nfoo = { path = "v" }\n'
           expect_fail '[lints]' $'[package]\nname = "x"\n\n[lints.clippy]\npedantic = "allow"\n'
+
+          : > "${tmp}/new-before"
+          printf '%s\n' '[package]' 'name = "channel-registry"' 'version = "0.1.0"' '' '[lints]' 'workspace = true' > "${tmp}/new-after"
+          printf 'added\tcrates/channel-registry/Cargo.toml\n' > "${tmp}/new-changed"
+          printf 'crates/channel-registry/Cargo.toml|%s|%s\n' "${tmp}/new-before" "${tmp}/new-after" > "${tmp}/new-lints"
+          new_status=0
+          new_out=$(bash scripts/check-protected-paths.sh --changed "${tmp}/new-changed" --lints "${tmp}/new-lints" 2>&1) || new_status=$?
+          if [[ "$new_status" -ne 1 ]]; then
+            echo "预期新增 crate 的 [lints] 变化失败。" >&2
+            printf '%s\n' "$new_out" >&2
+            exit 1
+          fi
+          if ! grep -Fq -- "crates/channel-registry/Cargo.toml 命中规则 Cargo.toml[lints]" <<<"$new_out"; then
+            echo "新增 crate 的 [lints] 失败输出必须写明路径和规则。" >&2
+            printf '%s\n' "$new_out" >&2
+            exit 1
+          fi
+          if ! grep -Fxq -- "::error::protected: crates/channel-registry/Cargo.toml 命中规则 Cargo.toml[lints]" <<<"$new_out"; then
+            echo "新增 crate 的 [lints] 必须在 GitHub 错误注释里写明路径和规则。" >&2
+            printf '%s\n' "$new_out" >&2
+            exit 1
+          fi
 
           : > "${tmp}/empty-paths"
           if bash scripts/check-protected-paths.sh --changed "${tmp}/bad" --paths "${tmp}/empty-paths"; then

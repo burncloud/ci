@@ -115,7 +115,21 @@ if grep -Fxq 'Cargo.toml[lints]' "$tmp/patterns"; then
   check_lints=1
 fi
 
-hits=0
+hits_file="$tmp/hits"
+: > "$hits_file"
+
+record_hit() {
+  local path=$1
+  local rule=$2
+  local detail=${3:-}
+  printf '%s\t%s\n' "$path" "$rule" >> "$hits_file"
+  if [[ -n "$detail" ]]; then
+    echo "protected: ${path} 命中规则 ${rule}：${detail}" >&2
+  else
+    echo "protected: ${path} 命中规则 ${rule}" >&2
+  fi
+}
+
 while IFS= read -r raw || [[ -n "$raw" ]]; do
   [[ -z "$raw" ]] && continue
   status=""
@@ -144,8 +158,7 @@ while IFS= read -r raw || [[ -n "$raw" ]]; do
       matched=1
     fi
     if [[ "$matched" -eq 1 ]]; then
-      echo "protected: ${path} 匹配 ${pattern}"
-      hits=1
+      record_hit "$path" "$pattern"
     fi
   done <"$tmp/patterns"
 done <"$changed"
@@ -155,23 +168,19 @@ if [[ "$check_lints" -eq 1 ]]; then
     while IFS='|' read -r path before after; do
       [[ -z "${path:-}" ]] && continue
       if [[ -z "${before:-}" || -z "${after:-}" || ! -f "$before" || ! -f "$after" ]]; then
-        echo "protected: ${path} 缺少用于比较 [lints] 的文件内容，拒绝放行。" >&2
-        hits=1
+        record_hit "$path" "Cargo.toml[lints]" "缺少用于比较 [lints] 的文件内容，拒绝放行。"
         continue
       fi
       if ! extract_lints "$before" >"$tmp/before"; then
-        echo "protected: ${path} 的旧文本无法解析，拒绝放行。" >&2
-        hits=1
+        record_hit "$path" "Cargo.toml[lints]" "旧文本无法解析，拒绝放行。"
         continue
       fi
       if ! extract_lints "$after" >"$tmp/after"; then
-        echo "protected: ${path} 的新文本无法解析，拒绝放行。" >&2
-        hits=1
+        record_hit "$path" "Cargo.toml[lints]" "新文本无法解析，拒绝放行。"
         continue
       fi
       if ! cmp -s "$tmp/before" "$tmp/after"; then
-        echo "protected: ${path} 的 lints、workspace.lints、patch 或 replace 发生了变化"
-        hits=1
+        record_hit "$path" "Cargo.toml[lints]" "lints、workspace.lints、patch 或 replace 发生了变化"
       fi
     done <"$lints_file"
   fi
@@ -186,18 +195,19 @@ if [[ "$check_lints" -eq 1 ]]; then
       continue
     fi
     if [[ -z "$lints_file" ]] || ! awk -F'|' -v path="$path" '$1 == path { found = 1 } END { exit !found }' "$lints_file"; then
-      echo "protected: ${path} 有改动，但没有提供内容来判断受保护的表，拒绝放行。" >&2
-      hits=1
+      record_hit "$path" "Cargo.toml[lints]" "有改动，但没有提供内容来判断受保护的表，拒绝放行。"
     fi
   done <"$changed"
 fi
 
 failure_explanation='protected: 这是预期行为：改了受保护路径，这项检查会一直失败；批准不会让它变绿；需要仓库管理员在 PR 里 bypass 合并。'
 
-if [[ "$hits" -eq 0 ]]; then
+if [[ ! -s "$hits_file" ]]; then
   echo "protected: 没有命中受保护路径。"
   exit 0
 fi
+
+sort -u "$hits_file" > "$tmp/hits.uniq"
 
 if [[ "$exempt" -eq 1 ]]; then
   echo "protected: 当前仓库是 burncloud/ci。命中项已记录，不阻断。其他仓库会失败。"
@@ -205,6 +215,11 @@ if [[ "$exempt" -eq 1 ]]; then
 fi
 
 echo "protected: 受保护路径被修改，检查失败。" >&2
+echo "protected: 命中如下路径和规则：" >&2
+while IFS=$'\t' read -r path rule; do
+  echo "protected:   ${path}  <-  ${rule}" >&2
+  echo "::error::protected: ${path} 命中规则 ${rule}"
+done < "$tmp/hits.uniq"
 echo "$failure_explanation" >&2
 echo "::error::${failure_explanation}"
 exit 1
