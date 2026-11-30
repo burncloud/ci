@@ -29,6 +29,7 @@ LAYERS = [
     "api / capabilities",
     "protect / protected-paths",
     "rust-only",
+    "non-unix",
 ]
 CI_PR_CHECKS = (
     "pr-size",

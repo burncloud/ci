@@ -136,7 +136,7 @@ PR 上的自检只查格式：五处 `uses` 都是这个形式，五个 sha 相�
 | `doc-test` | `cargo test --locked --workspace --doc` |
 | `cargo-doc` | `RUSTDOCFLAGS=-D warnings cargo doc --locked --workspace --no-deps --all-features` |
 | `msrv` | 按每个 crate 的 `rust-version` 跑 `cargo check --locked`。都没写就跳过并说明。 |
-| `extra-targets` | `targets` 输入为空则跳过。插件仓库可传 `wasm32-wasip2`。只检查库和二进制，不编译测试。 |
+| `extra-targets` | `targets` 输入为空则跳过。插件仓库可传 `wasm32-wasip2`。只检查库和二进制，不编译测试。这一项不会变成第 9 节的非 Unix 检查，也不读取那个默认目标。 |
 | `wit` | 没有 `wit/`（或 `wit-dir`）就跳过。有目录则对整个目录跑一次 `wasm-tools component wit`。若有基线提交，再用 `git diff` 报告接口差异；没有成熟的 WIT 兼容性工具，差异不因此失败。 |
 | `proptest` | 默认关。打开后没有 `proptest` 依赖则失败；有则 `PROPTEST_CASES=256`。 |
 | `fuzz` | 默认关。打开后没有 `fuzz/Cargo.toml` 或 target 则失败。有则用 `nightly-2026-11-20` 构建并每个目标最多跑 15 秒。`cargo-fuzz` 0.13.2 的 build 子命令没有 `--locked`，所以先 `cargo metadata --locked`。Linux 预编译包是 musl，构建时显式指定 `x86_64-unknown-linux-gnu`，否则会去编 musl 目标。 |
@@ -230,6 +230,26 @@ jobs:
 
 令牌需要 `pull-requests: read`。调用方 job id 是 `rust` 时，检查名是 `rust / pr-body`。本仓库直接触发时是 `pr-body`，`ci.yml` 里另一次调用是 `caller / pr-body`。#28 上这三条都在 `pull_request` 成功，`integration_id` 是 `15368`，所以写进 [docs/rulesets/ci-main.json](docs/rulesets/ci-main.json)。仅 ci 仓库必过，调用方仓库只报红。router、billing、template、next、commerce 用的 [docs/rulesets/crate-main.json](docs/rulesets/crate-main.json) 不含这些名字。
 
+### 9. 非 Unix 目标
+
+`rust.yml` 里的 `non-unix` job 直接跑 [`scripts/run-non-unix.sh`](scripts/run-non-unix.sh)，不另起嵌套工作流，所以不占用那五处 pin。默认对所有调用方开启，不读 `inputs.targets`，调用方不用再传 windows 目标。
+
+运行器是 `ubuntu-24.04`。目标是 `x86_64-pc-windows-gnu`（`cfg(not(unix))` 成立）。脚本在目标还没安装时执行 `rustup target add`。`cargo check` 和 `cargo clippy` 都不生成代码、也不链接。对 `tests/fixture` 和只有 `fn main()` 的二进制 crate，这两条命令在没有 `gcc-mingw-w64` 时已经通过，所以这个 job 不安装链接器。
+
+`cargo check` 与 clippy 都覆盖全部 target，这样集成测试里的 `cfg` 也会被编译。`cargo check` 写成一条：
+
+```bash
+cargo check --locked --workspace --all-features --all-targets --target x86_64-pc-windows-gnu
+```
+
+clippy 不把 `--all-targets` 和 lint 写在同一条命令里。一条命令只能带一组 lint，测试里放行的 `unwrap`、`expect`、`panic!` 会误伤调用方。参数仍是 [`scripts/run-clippy.sh`](scripts/run-clippy.sh) 里现有的两组，不另写。两次都加上同一个 `--target`。非测试有库才加 `--lib`，有二进制才加 `--bins`，有 example 才加 `--examples`，每个 bench 加 `--bench <name>`，用严格那一组。存在测试目标时再跑 `--tests`，用放宽那一组。`--tests` 包含集成测试。两次合起来等于 `--all-targets`。
+
+不跳过。`targets` 为空也跑。工作目录没有 `Cargo.toml` 则失败，不当成跳过。job 的 `needs` 是 `resolve`，条件和 `lint`、`test` 相同：resolve 成功或被跳过才跑。
+
+调用方 job id 是 `rust` 时，检查名是 `rust / non-unix`。本仓库直接触发时是 `non-unix`，`ci.yml` 里另一次调用是 `caller / non-unix`。这三条写入 [docs/rulesets/ci-main.json](docs/rulesets/ci-main.json)。`rust / non-unix` 也写入 [docs/rulesets/crate-main.json](docs/rulesets/crate-main.json)，因为每个调用方都会跑。仓库里的规则集 JSON 保持 `disabled`。本变更不调用 API 改任何已生效的规则集。
+
+反例不放进 `tests/fixture`，避免默认工作目录和所有调用方变红。[`scripts/test-non-unix.sh`](scripts/test-non-unix.sh) 临时做一个 crate：`install_exit_signal` 只在 `cfg(unix)` 下存在，`tests/exit_signal.rs` 调用它。宿主上 `cargo check --all-targets` 通过；对这个 windows 目标不带 `--all-targets` 也通过，因为那时不编译集成测试；`run-non-unix.sh` 失败，输出里有 `install_exit_signal`。同一脚本再对 `tests/fixture` 跑一遍，应当通过。
+
 ## 本仓库自测
 
 [`tests/fixture`](tests/fixture) 带 proptest、`fuzz/`、`supply-chain/`，以及 `[lints.rust] unsafe_code = "forbid"`。`ci.yml` 用 `uses` 加 `with` 调用 `rust.yml` 两次：一次打开 proptest、fuzz、mutants，并把 semver 基线设为 `9236264ec7b8a7b22c622fd0d0ad69c495b15348`；一次把 `targets` 设为 `wasm32-wasip2`、三个开关关闭。另有一个 job 用 `./.github/workflows/test.yml` 直接调用本仓库的 `test.yml`，`working-directory` 是 [`tests/postgres`](tests/postgres)，`postgres` 和 `run-mutants` 都为 true。这个 crate 的测试在没有 `DATABASE_URL` 时失败，`mutants` 的基线会跑到它。`rust.yml` 自己的 `pull_request` 触发仍会再跑一遍默认输入。只有 `burncloud/ci` 在没有根 `Cargo.toml` 时会回退到 `tests/fixture`。
@@ -260,6 +280,7 @@ bash scripts/test-rust-only.sh
 bash scripts/test-pr-size.sh
 bash scripts/test-pr-body.sh
 bash scripts/test-workflow-interface.sh
+bash scripts/test-non-unix.sh
 shellcheck scripts/*.sh
 actionlint -shellcheck "$(command -v shellcheck)"
 python3 scripts/check-rulesets.py

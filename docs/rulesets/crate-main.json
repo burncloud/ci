@@ -119,6 +119,10 @@
           {
             "context": "rust / rust-only",
             "integration_id": 15368
+          },
+          {
+            "context": "rust / non-unix",
+            "integration_id": 15368
           }
         ]
       }

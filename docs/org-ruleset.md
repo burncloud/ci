@@ -52,7 +52,7 @@ EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets
 
 `.github/CODEOWNERS` 把全部路径交给 `@rustburn` 和 `@ivories`。`rustburn` 负责写代码，是 owner，紧急时走仓库管理员的 `pull_request` bypass。`ivories`（GitHub id `12606587`）负责审批，是 Code Owner。两人在 GitHub 上都要有写权限。`gh api repos/burncloud/ci/codeowners/errors` 返回的 `errors` 为空才算配好。
 
-必需检查用本仓库 PR 上实测会跑起来的名字，每条 `integration_id` 都是 `15368`：`lint-workflows`、直接触发的 `resolve` 和两段式名字、`ci.yml` 里 `rust` 与 `caller` 两次调用的三段式名字。新增的注释检查同样按这个形状列入：`lint / comments`、`rust / lint / comments`、`caller / lint / comments`。`rust-only` 是 `rust.yml` 里的直接 job，检查名是 `rust-only`、`rust / rust-only`、`caller / rust-only`。`rust / resolve` 和 `caller / resolve` 会跳过并以 Success 报告，设为必需没有意义，所以不在名单里。
+必需检查用本仓库 PR 上实测会跑起来的名字，每条 `integration_id` 都是 `15368`：`lint-workflows`、直接触发的 `resolve` 和两段式名字、`ci.yml` 里 `rust` 与 `caller` 两次调用的三段式名字。新增的注释检查同样按这个形状列入：`lint / comments`、`rust / lint / comments`、`caller / lint / comments`。`rust-only` 是 `rust.yml` 里的直接 job，检查名是 `rust-only`、`rust / rust-only`、`caller / rust-only`。`non-unix` 也是直接 job，检查名是 `non-unix`、`rust / non-unix`、`caller / non-unix`。调用方默认会跑，所以 `rust / non-unix` 写进 `crate-main.json`。`rust / resolve` 和 `caller / resolve` 会跳过并以 Success 报告，设为必需没有意义，所以不在名单里。
 
 `pr-size` 和 `pr-body` 也是 `rust.yml` 里的直接 job，`if` 限定在 `pull_request`。#28 的头 `fec9058b5eefd4047d9dbde3a5a40ac6c2772d83` 上，`Rust` 工作流的 check runs 报了 `pr-size` 和 `pr-body`，`CI` 工作流报了 `rust / pr-size`、`rust / pr-body`、`caller / pr-size`、`caller / pr-body`。六条都是 GitHub Actions（`integration_id` `15368`）的 success，所以写入 `ci-main.json`。`postgres` 那次调用没有这两项，不另造名字。`crate-main.json` 不包含它们：router、billing、template、next、commerce 上检查失败只报红，不挡合并。仅 ci 仓库必过，调用方仓库只报红。
 
@@ -147,7 +147,7 @@ EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets
 
 这条规则直接运行本仓库的 `rust.yml`，不会传入 inputs。`working-directory`、开关和 semver 基线在表达式里用 `||` 落到空值或 `auto`；受保护路径输入为空时，脚本使用自己的默认列表。调用方因此改不了这套默认行为。不要再同时让每个 crate 仓库用 `uses` 跑一遍，否则 CI 会跑两遍。规则集启用 required workflow 之后，`burncloud/template` 里的 `uses` job 要删掉。调用方文件可以留着给人读，但安全边界是这条规则。
 
-`burncloud/template` 的 PR #1 用 job id `rust` 调用了 `rust.yml`（https://github.com/burncloud/template/actions/runs/45630856560）。检查名是带 `rust / ` 前缀的三段式，另有 `rust / resolve`。下面除 `rust / lint / comments` 外都是那次运行看到的名字；`comments` 是新增 job，沿用同一前缀：
+`burncloud/template` 的 PR #1 用 job id `rust` 调用了 `rust.yml`（https://github.com/burncloud/template/actions/runs/45630856560）。检查名是带 `rust / ` 前缀的三段式，另有 `rust / resolve`。下面除 `rust / lint / comments` 和 `rust / non-unix` 外都是那次运行看到的名字；这两项是后来加的 job，沿用同一前缀：
 
 - `rust / resolve`
 - `rust / lint / fmt`
@@ -170,6 +170,7 @@ EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets
 - `rust / api / capabilities`
 - `rust / protect / protected-paths`
 - `rust / rust-only`
+- `rust / non-unix`
 
 通过 required workflow 注入时不经过这个 job id，检查名还没有核对，**待验证**。在那之前，下面的 JSON 不包含 `required_status_checks`，避免名字对不上时所有 PR 被永远卡住。
 

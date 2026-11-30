@@ -286,6 +286,7 @@ jobs:
           bash scripts/test-pr-size.sh
           bash scripts/test-pr-body.sh
           bash scripts/test-workflow-interface.sh
+          bash scripts/test-non-unix.sh
 
       - name: Check clippy and comments
         run: |

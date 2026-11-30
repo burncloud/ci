@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-  echo "usage: run-clippy.sh WORKDIR" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "usage: run-clippy.sh WORKDIR [TARGET]" >&2
   exit 2
 fi
 
 wd=$1
+target=${2:-}
 if [[ ! -d "$wd" ]]; then
   echo "clippy: 目录不存在: ${wd}" >&2
   exit 1
@@ -129,11 +130,16 @@ relaxed=(
 
 export CARGO_TERM_COLOR=never
 cd "$wd"
+target_args=()
+if [[ -n "$target" ]]; then
+  echo "clippy: target ${target}"
+  target_args+=(--target "$target")
+fi
 if [[ ${#nontest_args[@]} -gt 0 ]]; then
   echo "clippy: 非测试 ${nontest_args[*]}"
-  cargo clippy --locked --workspace --all-features "${nontest_args[@]}" -- "${strict[@]}"
+  cargo clippy --locked --workspace --all-features "${target_args[@]}" "${nontest_args[@]}" -- "${strict[@]}"
 fi
 if [[ ${#test_args[@]} -gt 0 ]]; then
   echo "clippy: 测试 ${test_args[*]}"
-  cargo clippy --locked --workspace --all-features "${test_args[@]}" -- "${relaxed[@]}"
+  cargo clippy --locked --workspace --all-features "${target_args[@]}" "${test_args[@]}" -- "${relaxed[@]}"
 fi
