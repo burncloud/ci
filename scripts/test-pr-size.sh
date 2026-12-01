@@ -59,8 +59,13 @@ expect_ok() {
     printf '%s\n' "$out" >&2
     exit 1
   fi
-  if ! grep -F -x -e "pr-size: ${total} 行（上限 400）" >/dev/null <<<"$out"; then
-    echo "FAIL ${name}: 缺少通过说明（预期 ${total} 行）" >&2
+  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$out"; then
+    echo "FAIL ${name}: 缺少计入行数（预期 ${total} 行）" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+  if grep -F -e '::notice::' >/dev/null <<<"$out"; then
+    echo "FAIL ${name}: 低于 1000 行不应打印提醒" >&2
     printf '%s\n' "$out" >&2
     exit 1
   fi
@@ -75,7 +80,7 @@ expect_ok() {
   echo "PASS ${name}"
 }
 
-expect_fail() {
+expect_advisory() {
   local name=$1
   local dir=$2
   local base=$3
@@ -84,14 +89,26 @@ expect_fail() {
   shift 5
   local status=0
   local out
+  local notice
   out=$(run_check "$dir" "$base" "$head" 2>&1) || status=$?
-  if [[ "$status" -eq 0 ]]; then
-    echo "FAIL ${name}: 应当失败" >&2
+  if [[ "$status" -ne 0 ]]; then
+    echo "FAIL ${name}: 应当通过，实际 exit ${status}" >&2
     printf '%s\n' "$out" >&2
     exit 1
   fi
-  if ! grep -F -x -e "pr-size: ${total} 行，超过上限 400" >/dev/null <<<"$out"; then
-    echo "FAIL ${name}: 缺少失败说明（预期 ${total} 行）" >&2
+  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$out"; then
+    echo "FAIL ${name}: 缺少计入行数（预期 ${total} 行）" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+  notice="::notice::本 PR 计入 ${total} 行，较大。请确认只做一件事，且验收清单每一条都有对应测试。不设行数上限，质量由检查与独立审查把关。"
+  if ! grep -F -x -e "$notice" >/dev/null <<<"$out"; then
+    echo "FAIL ${name}: 缺少提醒" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+  if grep -F -e '::error::' >/dev/null <<<"$out"; then
+    echo "FAIL ${name}: 提醒不能是 error" >&2
     printf '%s\n' "$out" >&2
     exit 1
   fi
@@ -122,7 +139,7 @@ base_over=$(git -C "$over" rev-parse HEAD)
 write_lines "$over/src/lib.rs" 401
 commit "$over" add-401
 head_over=$(git -C "$over" rev-parse HEAD)
-expect_fail over-401 "$over" "$base_over" "$head_over" 401 "pr-size: 401 行  src/lib.rs  (+401 -0)"
+expect_ok over-401 "$over" "$base_over" "$head_over" 401 "pr-size: 401 行  src/lib.rs  (+401 -0)"
 
 ignored=$(new_repo)
 write_lines "$ignored/README.md" 1
@@ -162,7 +179,7 @@ write_lines "$binary_over/src/lib.rs" 401
 printf 'a\0b\1c' >"$binary_over/blob.bin"
 commit "$binary_over" add-binary-over
 head_binary_over=$(git -C "$binary_over" rev-parse HEAD)
-expect_fail binary-over "$binary_over" "$base_binary_over" "$head_binary_over" 401 \
+expect_ok binary-over "$binary_over" "$base_binary_over" "$head_binary_over" 401 \
   "pr-size: 401 行  src/lib.rs  (+401 -0)" \
   "pr-size: 二进制，不计入行数  blob.bin"
 if grep -E 'pr-size: 40[0-9]+ 行  blob.bin' >/dev/null <<<"$(run_check "$binary_over" "$base_binary_over" "$head_binary_over" 2>&1 || true)"; then
@@ -210,6 +227,32 @@ commit "$deleted" delete
 head_del=$(git -C "$deleted" rev-parse HEAD)
 expect_ok delete-file "$deleted" "$base_del" "$head_del" 25 \
   "pr-size: 25 行  src/gone.rs  (+0 -25)"
+
+under=$(new_repo)
+write_lines "$under/README.md" 1
+commit "$under" base
+base_under=$(git -C "$under" rev-parse HEAD)
+write_lines "$under/src/lib.rs" 999
+write_lines "$under/Cargo.lock" 50
+write_lines "$under/supply-chain/audits.toml" 40
+commit "$under" add-999
+head_under=$(git -C "$under" rev-parse HEAD)
+expect_ok under-999 "$under" "$base_under" "$head_under" 999 \
+  "pr-size: 999 行  src/lib.rs  (+999 -0)" \
+  "pr-size: 已忽略  Cargo.lock" \
+  "pr-size: 已忽略  supply-chain/audits.toml"
+
+advisory=$(new_repo)
+write_lines "$advisory/README.md" 1
+commit "$advisory" base
+base_advisory=$(git -C "$advisory" rev-parse HEAD)
+write_lines "$advisory/src/lib.rs" 1000
+write_lines "$advisory/Cargo.lock" 10
+commit "$advisory" add-1000
+head_advisory=$(git -C "$advisory" rev-parse HEAD)
+expect_advisory advisory-1000 "$advisory" "$base_advisory" "$head_advisory" 1000 \
+  "pr-size: 1000 行  src/lib.rs  (+1000 -0)" \
+  "pr-size: 已忽略  Cargo.lock"
 
 if ! awk '
   $0 ~ /^  pr-size:/ { in_job = 1; next }
