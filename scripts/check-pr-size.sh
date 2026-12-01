@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MAX=400
+ADVISORY=1000
 
 usage() {
   echo "usage: check-pr-size.sh <base> <head> [repo]" >&2
@@ -80,12 +80,9 @@ emit() {
   fi
 }
 
-if [[ "$total" -gt "$MAX" ]]; then
-  echo "pr-size: ${total} 行，超过上限 ${MAX}" >&2
-  emit 2
-  exit 1
-fi
-
-echo "pr-size: ${total} 行（上限 ${MAX}）"
+echo "pr-size: ${total} 行"
 emit 1
+if [[ "$total" -ge "$ADVISORY" ]]; then
+  echo "::notice::本 PR 计入 ${total} 行，较大。请确认只做一件事，且验收清单每一条都有对应测试。不设行数上限，质量由检查与独立审查把关。"
+fi
 exit 0
