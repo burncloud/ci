@@ -290,8 +290,10 @@ class FileChecker:
 
     def item_keyword(self, brace):
         cursor = brace - 1
-        while cursor >= 0 and brace - cursor <= 40:
+        seen = 0
+        while cursor >= 0 and seen < 40:
             token = self.tokens[cursor]
+            seen += token.text != ":"
             if token.text in {"{", "}"}:
                 return -1
             if token.kind == "ident" and token.text in {

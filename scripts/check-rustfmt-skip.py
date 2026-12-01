@@ -37,6 +37,7 @@ def meta_is_skip(tokens, start, end):
 
 
 def skip_attributes(tokens):
+    tokens = [token for token in tokens if token.kind not in COMMENT_KINDS]
     index = 0
     total = len(tokens)
     while index < total:
@@ -56,12 +57,7 @@ def skip_attributes(tokens):
                             break
                     end += 1
                 if end < total:
-                    body = [
-                        item
-                        for item in tokens[cursor + 1 : end]
-                        if item.kind not in COMMENT_KINDS
-                    ]
-                    if meta_is_skip(body, 0, len(body)):
+                    if meta_is_skip(tokens, cursor + 1, end):
                         yield tokens[index].start
                     index = end + 1
                     continue

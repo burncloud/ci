@@ -1,15 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-wd=${WORKING_DIRECTORY:-.}
-wd=${wd//\/\//\/}
-while [[ "$wd" == */ ]]; do
-  wd=${wd%/}
-done
-while [[ "$wd" == ./* ]]; do
-  wd=${wd#./}
-done
-[[ -z "$wd" ]] && wd=.
+wd=$(python3 -c 'import posixpath, sys; print(posixpath.normpath(sys.argv[1]))' "${WORKING_DIRECTORY:-.}")
 mode=${SEMVER_BASELINE:-auto}
 base_sha=${BASE_SHA:-}
 
