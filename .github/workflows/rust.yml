@@ -107,7 +107,7 @@ jobs:
   lint:
     needs: resolve
     if: always() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped')
-    uses: burncloud/ci/.github/workflows/lint.yml@d79bc15b96c1d9858e83b079dc2ccf3fd1974533
+    uses: burncloud/ci/.github/workflows/lint.yml@63488198a9c7458d0879c56262a48c4b7f3c8f75
     with:
       toolchain: ${{ inputs.toolchain }}
       working-directory: ${{ inputs.working-directory || needs.resolve.outputs.dir }}
@@ -115,7 +115,7 @@ jobs:
   test:
     needs: resolve
     if: always() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped')
-    uses: burncloud/ci/.github/workflows/test.yml@d79bc15b96c1d9858e83b079dc2ccf3fd1974533
+    uses: burncloud/ci/.github/workflows/test.yml@63488198a9c7458d0879c56262a48c4b7f3c8f75
     with:
       toolchain: ${{ inputs.toolchain }}
       working-directory: ${{ inputs.working-directory || needs.resolve.outputs.dir }}
@@ -173,7 +173,7 @@ jobs:
   supply-chain:
     needs: resolve
     if: always() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped')
-    uses: burncloud/ci/.github/workflows/supply-chain.yml@d79bc15b96c1d9858e83b079dc2ccf3fd1974533
+    uses: burncloud/ci/.github/workflows/supply-chain.yml@63488198a9c7458d0879c56262a48c4b7f3c8f75
     with:
       toolchain: ${{ inputs.toolchain }}
       working-directory: ${{ inputs.working-directory || needs.resolve.outputs.dir }}
@@ -181,7 +181,7 @@ jobs:
   api:
     needs: resolve
     if: always() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped')
-    uses: burncloud/ci/.github/workflows/api.yml@d79bc15b96c1d9858e83b079dc2ccf3fd1974533
+    uses: burncloud/ci/.github/workflows/api.yml@63488198a9c7458d0879c56262a48c4b7f3c8f75
     with:
       toolchain: ${{ inputs.toolchain }}
       working-directory: ${{ inputs.working-directory || needs.resolve.outputs.dir }}
@@ -190,7 +190,7 @@ jobs:
   protect:
     needs: resolve
     if: always() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped')
-    uses: burncloud/ci/.github/workflows/protect.yml@d79bc15b96c1d9858e83b079dc2ccf3fd1974533
+    uses: burncloud/ci/.github/workflows/protect.yml@63488198a9c7458d0879c56262a48c4b7f3c8f75
     with:
       protected-paths: ${{ inputs.protected-paths }}
 
