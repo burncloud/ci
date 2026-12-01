@@ -2,7 +2,14 @@
 set -euo pipefail
 
 wd=${WORKING_DIRECTORY:-.}
-wd=${wd#./}
+wd=${wd//\/\//\/}
+while [[ "$wd" == */ ]]; do
+  wd=${wd%/}
+done
+while [[ "$wd" == ./* ]]; do
+  wd=${wd#./}
+done
+[[ -z "$wd" ]] && wd=.
 mode=${SEMVER_BASELINE:-auto}
 base_sha=${BASE_SHA:-}
 
@@ -72,9 +79,12 @@ cleanup() {
 trap cleanup EXIT
 
 list_libs() {
-  local manifest_path=$1
+  local workspace=$1
   local out=$2
-  cargo metadata --format-version 1 --no-deps --offline --manifest-path "$manifest_path" >"$tmp/meta.json"
+  (
+    cd "$workspace"
+    cargo metadata --format-version 1 --no-deps --offline
+  ) >"$tmp/meta.json"
   python3 - "$tmp/meta.json" "$out" <<'PY'
 import json
 import sys
@@ -96,7 +106,7 @@ Path(sys.argv[2]).write_text("".join(f"{name}\n" for name in names), encoding="u
 PY
 }
 
-list_libs "$manifest" "$tmp/current.txt"
+list_libs "$wd" "$tmp/current.txt"
 
 baseline_missing=0
 if ! git cat-file -e "${rev}:${manifest}" 2>/dev/null; then
@@ -115,7 +125,7 @@ if [[ "$baseline_missing" -eq 1 ]]; then
 else
   baseline_wt="${tmp}/baseline"
   git worktree add --quiet --detach "$baseline_wt" "$rev"
-  list_libs "${baseline_wt}/${manifest}" "$tmp/baseline.txt"
+  list_libs "${baseline_wt}/${wd}" "$tmp/baseline.txt"
 
   echo "exhaustive: 基线库包: $(tr '\n' ' ' <"$tmp/baseline.txt")"
 
@@ -140,6 +150,9 @@ fi
 echo "exhaustive: 新增库包: ${new[*]}"
 for name in "${new[@]}"; do
   echo "exhaustive: --package ${name}"
-  cargo clippy --locked --manifest-path "$manifest" --package "$name" --lib --all-features -- -D clippy::exhaustive_enums -D clippy::exhaustive_structs
+  (
+    cd "$wd"
+    cargo clippy --locked --package "$name" --lib --all-features -- -F clippy::exhaustive_enums -F clippy::exhaustive_structs
+  )
   echo "exhaustive: ${name} 通过。"
 done

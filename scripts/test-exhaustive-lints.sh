@@ -14,6 +14,9 @@ out=${tmp}/out.txt
 cat >"${bin}/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${EXHAUSTIVE_SHIM_LOG:-}" ]]; then
+  printf 'cwd %s\n' "$PWD" >>"${EXHAUSTIVE_SHIM_LOG}"
+fi
 if [[ "${1:-}" == "clippy" ]]; then
   printf '%s\n' "$*" >>"${EXHAUSTIVE_SHIM_LOG:?}"
   prev=""
@@ -30,14 +33,14 @@ if [[ "${1:-}" == "clippy" ]]; then
     exit 101
   fi
   case " $* " in
-    *" -D clippy::exhaustive_enums "*) ;;
+    *" -F clippy::exhaustive_enums "*) ;;
     *)
       printf '%s\n' "shim: 缺少 clippy::exhaustive_enums" >&2
       exit 102
       ;;
   esac
   case " $* " in
-    *" -D clippy::exhaustive_structs "*) ;;
+    *" -F clippy::exhaustive_structs "*) ;;
     *)
       printf '%s\n' "shim: 缺少 clippy::exhaustive_structs" >&2
       exit 102
@@ -99,6 +102,7 @@ run_at() {
   local mode=$2
   local base=$3
   local fail_pkg=$4
+  local wd=${5:-.}
   : >"$log"
   status=0
   (
@@ -107,7 +111,7 @@ run_at() {
       EXHAUSTIVE_SHIM_LOG="$log" \
       EXHAUSTIVE_SHIM_FAIL="$fail_pkg" \
       REAL_CARGO="$real_cargo" \
-      WORKING_DIRECTORY=. \
+      WORKING_DIRECTORY="$wd" \
       SEMVER_BASELINE="$mode" \
       BASE_SHA="$base" \
       bash "$script"
@@ -166,6 +170,14 @@ expect_not_clippy() {
   local pkg=$2
   if grep -F -e "--package ${pkg}" "$log" >/dev/null; then
     fail "FAIL ${name}: 不应调用 --package ${pkg}"
+  fi
+}
+
+expect_lint() {
+  local name=$1
+  local lint=$2
+  if ! grep -F -e "clippy::${lint}" -e "clippy::${lint//_/-}" "$out" >/dev/null; then
+    fail "FAIL ${name}: 输出没有 ${lint} 诊断"
   fi
 }
 
@@ -238,6 +250,36 @@ expect_line binary "exhaustive: 没有新增库包，跳过。"
 expect_absent binary "--package tool"
 expect_not_clippy binary tool
 printf '%s\n' "PASS binary exit ${status}"
+
+subdir=${tmp}/subdir
+init_repo "$subdir"
+mkdir -p "$subdir/app"
+write_workspace "$subdir/app/Cargo.toml" crates/oldlib
+write_lib "$subdir/app/crates/oldlib" oldlib "$unmarked"
+subdir_base=$(snap "$subdir" baseline)
+run_at "$subdir" "$subdir_base" "" "" "app/"
+expect_status subdir 0
+expect_line subdir "exhaustive: 没有新增库包，跳过。"
+expect_absent subdir "--package oldlib"
+expect_not_clippy subdir oldlib
+printf '%s\n' "PASS subdir-trailing-slash exit ${status}"
+
+nested_workspace=${tmp}/nested-workspace
+init_repo "$nested_workspace"
+mkdir -p "$nested_workspace/app/.cargo"
+printf '%s\n' '[build]' 'rustflags = ["--cfg", "exhaustive_probe"]' >"$nested_workspace/app/.cargo/config.toml"
+write_workspace "$nested_workspace/app/Cargo.toml" crates/oldlib
+write_lib "$nested_workspace/app/crates/oldlib" oldlib 'pub fn value() -> i32 { 1 }'
+nested_workspace_base=$(snap "$nested_workspace" baseline)
+write_workspace "$nested_workspace/app/Cargo.toml" crates/oldlib crates/fresh
+write_lib "$nested_workspace/app/crates/fresh" fresh "$unmarked"
+snap "$nested_workspace" current >/dev/null
+run_at "$nested_workspace" "$nested_workspace_base" "" fresh "app/"
+expect_status nested-workspace 101
+if ! grep -F -x -e "cwd ${nested_workspace}/app" "$log" >/dev/null; then
+  fail "FAIL nested-workspace: 没有在 app 目录内调用 cargo"
+fi
+printf '%s\n' "PASS nested-workspace exit ${status}"
 
 base_mode=${tmp}/base-mode
 init_repo "$base_mode"
@@ -339,10 +381,11 @@ if command -v cargo >/dev/null && cargo clippy --version >/dev/null 2>&1; then
   run_real() {
     local dir=$1
     local base=$2
+    local wd=${3:-.}
     status=0
     (
       cd "$dir"
-      WORKING_DIRECTORY=. \
+      WORKING_DIRECTORY="$wd" \
         SEMVER_BASELINE="$base" \
         BASE_SHA="" \
         bash "$script"
@@ -368,12 +411,8 @@ if command -v cargo >/dev/null && cargo clippy --version >/dev/null 2>&1; then
   snap "$real_fail" current >/dev/null
   run_real "$real_fail" "$real_fail_base"
   expect_status real-clippy-fail 101
-  if ! grep -F -e 'exhaustive' "$out" >/dev/null; then
-    fail "FAIL real-clippy-fail: 输出没有 exhaustive"
-  fi
-  if ! grep -F -e 'non_exhaustive' "$out" >/dev/null; then
-    fail "FAIL real-clippy-fail: 输出没有 non_exhaustive"
-  fi
+  expect_lint real-clippy-fail exhaustive_enums
+  expect_lint real-clippy-fail exhaustive_structs
   printf '%s\n' "PASS real-clippy-fail exit ${status}"
 
   real_ok=${tmp}/real-ok
@@ -390,4 +429,37 @@ if command -v cargo >/dev/null && cargo clippy --version >/dev/null 2>&1; then
   expect_status real-clippy-ok 0
   expect_line real-clippy-ok "exhaustive: fresh 通过。"
   printf '%s\n' "PASS real-clippy-ok exit ${status}"
+
+  real_cfg=${tmp}/real-cfg
+  init_repo "$real_cfg"
+  mkdir -p "$real_cfg/app/.cargo"
+  printf '%s\n' '[build]' 'rustflags = ["--cfg", "exhaustive_probe"]' >"$real_cfg/app/.cargo/config.toml"
+  write_workspace "$real_cfg/app/Cargo.toml" crates/oldlib
+  write_unmarked "$real_cfg/app/crates/oldlib" oldlib
+  lock "$real_cfg/app"
+  real_cfg_base=$(snap "$real_cfg" baseline)
+  write_workspace "$real_cfg/app/Cargo.toml" crates/oldlib crates/fresh
+  write_lib "$real_cfg/app/crates/fresh" fresh $'#[cfg(not(exhaustive_probe))]\ncompile_error!("workspace config not applied");\n'
+  lock "$real_cfg/app"
+  snap "$real_cfg" current >/dev/null
+  run_real "$real_cfg" "$real_cfg_base" "app/"
+  expect_status real-config 0
+  expect_line real-config "exhaustive: fresh 通过。"
+  printf '%s\n' "PASS real-config exit ${status}"
+
+  real_allow=${tmp}/real-allow
+  init_repo "$real_allow"
+  write_workspace "$real_allow/Cargo.toml" crates/oldlib
+  write_unmarked "$real_allow/crates/oldlib" oldlib
+  lock "$real_allow"
+  real_allow_base=$(snap "$real_allow" baseline)
+  write_workspace "$real_allow/Cargo.toml" crates/oldlib crates/fresh
+  write_lib "$real_allow/crates/fresh" fresh $'#[allow(clippy::exhaustive_enums, reason = "keep")]\npub enum Kind {\n    A,\n}\n\n#[allow(clippy::exhaustive_structs, reason = "keep")]\npub struct State {\n    pub value: i32,\n}\n'
+  lock "$real_allow"
+  snap "$real_allow" current >/dev/null
+  run_real "$real_allow" "$real_allow_base"
+  expect_status real-clippy-allow 101
+  expect_lint real-clippy-allow exhaustive_enums
+  expect_lint real-clippy-allow exhaustive_structs
+  printf '%s\n' "PASS real-clippy-allow exit ${status}"
 fi
