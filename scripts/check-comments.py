@@ -248,7 +248,7 @@ def tokenize(src):
             tokens.append(Token("ident", line, line, src[index:end]))
             index = end
             continue
-        if ch in "#![]{}()<>=,":
+        if ch in "#![]{}()<>=,:":
             tokens.append(Token("punct", line, line, ch))
             index += 1
             continue

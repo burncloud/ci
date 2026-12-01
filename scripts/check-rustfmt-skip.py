@@ -2,53 +2,69 @@ import runpy
 import sys
 from pathlib import Path
 
+COMMENT_KINDS = {"line", "block", "outer_doc", "inner_doc"}
+
 
 def helper():
     return runpy.run_path(str(Path(__file__).with_name("check-comments.py")))
+
+
+def same(token, text):
+    value = token.text[2:] if token.text.startswith("r#") and len(token.text) > 2 else token.text
+    return value == text
+
+
+def meta_is_skip(tokens, start, end):
+    if end - start == 4:
+        return same(tokens[start], "rustfmt") and same(tokens[start + 1], ":") and same(tokens[start + 2], ":") and same(tokens[start + 3], "skip")
+    if not (end - start >= 3 and same(tokens[start], "cfg_attr") and same(tokens[start + 1], "(") and same(tokens[end - 1], ")")):
+        return False
+    depth = 0
+    part = start + 2
+    first = False
+    for pos in range(start + 2, end - 1):
+        token = tokens[pos]
+        if token.kind == "punct" and token.text in "([{":
+            depth += 1
+        elif token.kind == "punct" and token.text in ")]}":
+            depth -= 1
+        elif token.kind == "punct" and token.text == "," and depth == 0:
+            if first and meta_is_skip(tokens, part, pos):
+                return True
+            part = pos + 1
+            first = True
+    return first and meta_is_skip(tokens, part, end - 1)
 
 
 def skip_attributes(tokens):
     index = 0
     total = len(tokens)
     while index < total:
-        token = tokens[index]
-        if token.kind == "punct" and token.text == "#":
-            start = index
+        if same(tokens[index], "#"):
             cursor = index + 1
-            if (
-                cursor < total
-                and tokens[cursor].kind == "punct"
-                and tokens[cursor].text == "!"
-            ):
+            if cursor < total and same(tokens[cursor], "!"):
                 cursor += 1
-            if (
-                cursor < total
-                and tokens[cursor].kind == "punct"
-                and tokens[cursor].text == "["
-            ):
+            if cursor < total and same(tokens[cursor], "["):
                 depth = 0
-                previous = ""
-                found = False
-                while cursor < total:
-                    current = tokens[cursor]
-                    if current.kind == "punct" and current.text == "[":
+                end = cursor
+                while end < total:
+                    if same(tokens[end], "["):
                         depth += 1
-                    elif current.kind == "punct" and current.text == "]":
+                    elif same(tokens[end], "]"):
                         depth -= 1
                         if depth == 0:
-                            cursor += 1
                             break
-                    elif current.kind == "ident":
-                        if previous == "rustfmt" and current.text == "skip":
-                            found = True
-                        previous = current.text
-                    elif current.kind not in {"line", "block", "outer_doc", "inner_doc"}:
-                        previous = ""
-                    cursor += 1
-                if found:
-                    yield tokens[start].start
-                index = cursor
-                continue
+                    end += 1
+                if end < total:
+                    body = [
+                        item
+                        for item in tokens[cursor + 1 : end]
+                        if item.kind not in COMMENT_KINDS
+                    ]
+                    if meta_is_skip(body, 0, len(body)):
+                        yield tokens[index].start
+                    index = end + 1
+                    continue
         index += 1
 
 

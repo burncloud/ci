@@ -97,6 +97,19 @@ pub fn commented() -> i32 {
 EOF
 expect_ok text "$text"
 
+not_skip=$(case_dir not_skip)
+cat >"$not_skip/lib.rs" <<'EOF'
+#[doc = stringify!(rustfmt::skip)]
+pub struct Documented;
+
+#[cfg_attr(unix, doc = stringify!(rustfmt::skip))]
+pub struct Conditional;
+
+#[rustfmt skip]
+pub struct Spaced;
+EOF
+expect_ok not-skip "$not_skip"
+
 outer=$(case_dir outer)
 printf '%s\n' '#[rustfmt::skip]' 'pub struct Outer;' >"$outer/lib.rs"
 expect_fail outer "$outer" 'lib.rs:1:' 'rustfmt::skip'
@@ -120,6 +133,42 @@ expect_fail cfg-attr "$cfg_attr" 'lib.rs:1:' 'rustfmt::skip'
 commented=$(case_dir commented)
 printf '%s\n' '#[rustfmt :: /* keep */ skip]' 'pub struct Commented;' >"$commented/lib.rs"
 expect_fail commented "$commented" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_outer=$(case_dir raw_outer)
+printf '%s\n' '#[r#rustfmt::skip]' 'pub struct RawOuter;' >"$raw_outer/lib.rs"
+expect_fail raw-outer "$raw_outer" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_skip=$(case_dir raw_skip)
+printf '%s\n' '#[rustfmt::r#skip]' 'pub struct RawSkip;' >"$raw_skip/lib.rs"
+expect_fail raw-skip "$raw_skip" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_both=$(case_dir raw_both)
+printf '%s\n' '#[r#rustfmt::r#skip]' 'pub struct RawBoth;' >"$raw_both/lib.rs"
+expect_fail raw-both "$raw_both" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_inner=$(case_dir raw_inner)
+printf '%s\n' '#![r#rustfmt::skip]' '' 'pub fn value() {}' >"$raw_inner/lib.rs"
+expect_fail raw-inner "$raw_inner" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_cfg=$(case_dir raw_cfg)
+printf '%s\n' '#[cfg_attr(unix, r#rustfmt::skip)]' 'pub struct RawCfg;' >"$raw_cfg/lib.rs"
+expect_fail raw-cfg "$raw_cfg" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_cfg_skip=$(case_dir raw_cfg_skip)
+printf '%s\n' '#[cfg_attr(unix, rustfmt::r#skip)]' 'pub struct RawCfgSkip;' >"$raw_cfg_skip/lib.rs"
+expect_fail raw-cfg-skip "$raw_cfg_skip" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_inner_cfg=$(case_dir raw_inner_cfg)
+printf '%s\n' '#![cfg_attr(unix, r#rustfmt::r#skip)]' '' 'pub fn value() {}' >"$raw_inner_cfg/lib.rs"
+expect_fail raw-inner-cfg "$raw_inner_cfg" 'lib.rs:1:' 'rustfmt::skip'
+
+raw_cfg_outer=$(case_dir raw_cfg_outer)
+printf '%s\n' '#[r#cfg_attr(unix, rustfmt::skip)]' 'pub struct RawCfgOuter;' >"$raw_cfg_outer/lib.rs"
+expect_fail raw-cfg-outer "$raw_cfg_outer" 'lib.rs:1:' 'rustfmt::skip'
+
+nested_cfg=$(case_dir nested_cfg)
+printf '%s\n' '#[cfg_attr(unix, cfg_attr(target_os = "linux", rustfmt::skip))]' 'pub struct NestedCfg;' >"$nested_cfg/lib.rs"
+expect_fail nested-cfg "$nested_cfg" 'lib.rs:1:' 'rustfmt::skip'
 
 nested=$(case_dir nested)
 mkdir -p "$nested/src"
