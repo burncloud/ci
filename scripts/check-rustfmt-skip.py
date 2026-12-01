@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 COMMENT_KINDS = {"line", "block", "outer_doc", "inner_doc"}
+PATH_SEPARATOR = "__burncloud_ci_path_separator__"
 
 
 def helper():
@@ -14,9 +15,13 @@ def same(token, text):
     return value == text
 
 
+def mark_separators(src):
+    return src.replace("::", f" {PATH_SEPARATOR} ")
+
+
 def meta_is_skip(tokens, start, end):
-    if end - start == 4:
-        return same(tokens[start], "rustfmt") and same(tokens[start + 1], ":") and same(tokens[start + 2], ":") and same(tokens[start + 3], "skip")
+    if end - start == 3:
+        return same(tokens[start], "rustfmt") and same(tokens[start + 1], PATH_SEPARATOR) and same(tokens[start + 2], "skip")
     if not (end - start >= 3 and same(tokens[start], "cfg_attr") and same(tokens[start + 1], "(") and same(tokens[end - 1], ")")):
         return False
     depth = 0
@@ -84,7 +89,7 @@ def main(argv):
         except UnicodeError:
             errors.append((rel, 1, "不是 UTF-8"))
             continue
-        for line in skip_attributes(tokenize(text)):
+        for line in skip_attributes(tokenize(mark_separators(text))):
             errors.append((rel, line, "禁止使用 rustfmt::skip 属性"))
     if errors:
         errors.sort()
