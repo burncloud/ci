@@ -137,6 +137,11 @@ expect_over() {
     show_streams
     exit 1
   fi
+  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$check_out"; then
+    echo "FAIL ${name}: 缺少计入行数（预期 ${total} 行）" >&2
+    show_streams
+    exit 1
+  fi
   if [[ "$(count_marker "$check_out" '::error::')" -ne 0 || "$(count_marker "$check_out" '::notice::')" -ne 0 ]]; then
     echo "FAIL ${name}: 正常输出中不应有 ::error:: 或 ::notice::" >&2
     show_streams

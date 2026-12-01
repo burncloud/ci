@@ -97,6 +97,46 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .burncloud-ci/scripts/run-clippy.sh "$WORKING_DIRECTORY"
 
+  exhaustive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Checkout workflow scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .burncloud-ci
+          persist-credentials: false
+      - name: Resolve toolchain
+        id: resolve
+        env:
+          TOOLCHAIN: ${{ inputs.toolchain }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: bash .burncloud-ci/scripts/resolve-toolchain.sh
+      - name: Install toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.resolve.outputs.toolchain }}
+          components: clippy
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ${{ inputs.working-directory }}
+
+      - name: Check exhaustive lints
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          SEMVER_BASELINE: auto
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .burncloud-ci/scripts/run-exhaustive-lints.sh
+
   comments:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -115,6 +155,8 @@ jobs:
           persist-credentials: false
       - name: Check comments
         run: python3 .burncloud-ci/scripts/check-comments.py .
+      - name: Check rustfmt skip
+        run: python3 .burncloud-ci/scripts/check-rustfmt-skip.py .
 
   unsafe:
     runs-on: ubuntu-24.04

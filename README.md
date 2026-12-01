@@ -104,7 +104,8 @@ PR 上的自检只查格式：五处 `uses` 都是这个形式，五个 sha 相�
 | --- | --- |
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` | 按 `cargo metadata` 把非测试目标和 `--tests` 分开跑 `cargo clippy --locked --workspace --all-features`。两边都是 `-D warnings -W clippy::pedantic`。非测试额外拒绝 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`、通配枚举臂，以及没有 `reason` 的 `#[allow]`。见下文。 |
-| `comments` | 扫描调用方仓库全部 `*.rs`，拒绝叙述性注释。见下文。 |
+| `exhaustive` | 只对基线中不存在的新增库包跑 clippy，拒绝未标 `#[non_exhaustive]` 的公开 enum 和 struct。见下文。 |
+| `comments` | 扫描调用方仓库全部 `*.rs`，拒绝叙述性注释和 `#[rustfmt::skip]`。见下文。 |
 | `unsafe` | 读每个 crate 的 `Cargo.toml`。必须有 `[lints.rust] unsafe_code = "forbid"`（或继承 workspace 的同名设置），由编译器在 `cargo clippy` / `cargo test` 时强制。需要 unsafe 的包把包名写进受保护的 `unsafe-crates.txt`。不再扫描源码文本。 |
 
 #### 错误变 lint
@@ -119,6 +120,8 @@ PR 上的自检只查格式：五处 `uses` 都是这个形式，五个 sha 相�
 
 `build.rs` 跟着触发它的那次编译使用同一组 flag。普通 crate 会先做非测试编译，因此构建脚本走严格那一组。
 
+`lint / exhaustive` 跑 [`scripts/run-exhaustive-lints.sh`](scripts/run-exhaustive-lints.sh)，基线选择与 `semver` 相同：pull request 上用 base sha，否则用最新 tag；没有 base 也没有 tag 时跳过。它用基线 worktree 和当前的 `cargo metadata` 求库包差集，只对「基线中不存在的新增库包」跑 `cargo clippy --package <name> --lib --all-features -- -F clippy::exhaustive_enums -F clippy::exhaustive_structs`。已有带基线的库包完全不启用这两个 lint，现有 crate 不会因为旧的公开类型未标 `#[non_exhaustive]` 而失败。只检查库包，纯二进制不检查；没有新增库包时退出 0 并说明。基线提交上不存在 `Cargo.toml` 时没有可比对的基线，把当前全部库包都视为新增库包逐个检查并说明；没有库包时退出 0。这个 job 是新加的。调用方把钉住的 workflow sha 更新到包含它的版本后才会跑到它，检查名是 `<工作流名> / lint / exhaustive`（`rust.yml` 调用时为 `rust / lint / exhaustive`）。把它写进 `docs/rulesets` 的必需检查是另一项改动，本 PR 不做。
+
 `lint / comments` 跑 [`scripts/check-comments.py`](scripts/check-comments.py)，扫调用方仓库全部 `*.rs`。`target/`、`vendor/`、`.burncloud-ci/`、`mutants.out` 只在仓库根跳过，嵌套的同名目录仍会扫描。只允许这四类：
 
 - 文件最前面的许可证行：`// SPDX-License-Identifier: ...` 和 `// Copyright ...`。
@@ -127,6 +130,8 @@ PR 上的自检只查格式：五处 `uses` 都是这个形式，五个 sha 相�
 - 外部约束。注释文本固定为 `// EXTERNAL: https://...`，可以单独成行，也可以写在代码行末尾。`https://` 后面不能有空格。
 
 其余 `//` 和 `/* */`（包括 `/** */`）都报 `文件:行号`。字符串、原始字符串、字节串、c 字符串和字符字面量里的 `//` 会跳过。
+
+`lint / comments` 还跑 [`scripts/check-rustfmt-skip.py`](scripts/check-rustfmt-skip.py)，扫同一批 `*.rs`，拒绝外属性 `#[rustfmt::skip]` 和内属性 `#![rustfmt::skip]`，允许 `#[ rustfmt :: skip ]` 这类空白差异，也抓 `#[cfg_attr(..., rustfmt::skip)]`（含嵌套 `cfg_attr`）和 `#[cfg_attr(rustfmt, rustfmt_skip)]` 这类旧式单标识符（单独的 `#[rustfmt_skip]` 不拦），以及 `r#rustfmt`、`r#skip` 这类原始标识符写法。它复用 `check-comments.py` 的 Rust 分词器和文件遍历，只检查真正的属性，字符串、原始字符串、字符字面量和注释里的同样文字不会误报。共享分词器不产出 `:`，所以属性路径里的 `::` 由本脚本按源文本自行识别；判定要求路径是 `rustfmt :: skip`，中间可以隔空白或注释，`#[rustfmt skip]`、`#[doc = stringify!(rustfmt::skip)]` 这类同名词不会命中。
 
 ### 2. 测试 `test.yml`
 
@@ -263,6 +268,7 @@ cargo fmt --all --check
 bash scripts/run-clippy.sh tests/fixture
 python3 scripts/check-comments.py .
 bash scripts/check-unsafe.sh tests/fixture
+python3 scripts/check-rustfmt-skip.py .
 cargo test --locked --workspace --all-targets --all-features
 cargo test --locked --workspace --doc
 RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps --all-features
@@ -278,6 +284,8 @@ bash scripts/test-reusable-uses.sh
 bash scripts/test-nested-workflow-pin.sh
 bash scripts/test-rust-only.sh
 bash scripts/test-pr-size.sh
+bash scripts/test-rustfmt-skip.sh
+bash scripts/test-exhaustive-lints.sh
 bash scripts/test-pr-body.sh
 bash scripts/test-workflow-interface.sh
 bash scripts/test-non-unix.sh
