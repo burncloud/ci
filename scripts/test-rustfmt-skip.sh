@@ -178,3 +178,7 @@ expect_fail path "$nested" 'src/lib.rs:2:' 'rustfmt::skip'
 multiple=$(case_dir multiple)
 printf '%s\n' '#[rustfmt::skip]' 'pub struct One;' '' '#![rustfmt::skip]' >"$multiple/lib.rs"
 expect_fail multiple "$multiple" 'rustfmt-skip: 2 处禁止的 rustfmt::skip 属性。'
+
+between=$(case_dir between)
+printf '%s\n' '#!' '// EXTERNAL: https://example.com' '[rustfmt::skip]' '#' '// EXTERNAL: https://example.com' '[rustfmt::skip]' 'pub struct A;' '# // EXTERNAL: https://example.com' '[rustfmt::skip]' 'pub struct B;' '#' '' '[rustfmt::skip]' 'pub struct C;' >"$between/lib.rs"
+expect_fail comment-between "$between" 'rustfmt-skip: 4 处禁止的 rustfmt::skip 属性。'

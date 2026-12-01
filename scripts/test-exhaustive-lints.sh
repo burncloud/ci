@@ -18,7 +18,7 @@ if [[ -n "${EXHAUSTIVE_SHIM_LOG:-}" ]]; then
   printf 'cwd %s\n' "$PWD" >>"${EXHAUSTIVE_SHIM_LOG}"
 fi
 if [[ "${1:-}" == "clippy" ]]; then
-  printf '%s\n' "$*" >>"${EXHAUSTIVE_SHIM_LOG:?}"
+  printf 'clippy-cwd %s\n%s\n' "$PWD" "$*" >>"${EXHAUSTIVE_SHIM_LOG:?}"
   prev=""
   pkg=""
   for arg in "$@"; do
@@ -257,12 +257,14 @@ mkdir -p "$subdir/app"
 write_workspace "$subdir/app/Cargo.toml" crates/oldlib
 write_lib "$subdir/app/crates/oldlib" oldlib "$unmarked"
 subdir_base=$(snap "$subdir" baseline)
-run_at "$subdir" "$subdir_base" "" "" "app/"
-expect_status subdir 0
-expect_line subdir "exhaustive: 没有新增库包，跳过。"
-expect_absent subdir "--package oldlib"
-expect_not_clippy subdir oldlib
-printf '%s\n' "PASS subdir-trailing-slash exit ${status}"
+for wd in app/ app/. app/./ app//. app/foo/..; do
+  run_at "$subdir" "$subdir_base" "" "" "$wd"
+  expect_status "subdir ${wd}" 0
+  expect_line "subdir ${wd}" "exhaustive: 没有新增库包，跳过。"
+  expect_absent "subdir ${wd}" "--package oldlib"
+  expect_not_clippy "subdir ${wd}" oldlib
+  printf '%s\n' "PASS subdir-wd ${wd} exit ${status}"
+done
 
 nested_workspace=${tmp}/nested-workspace
 init_repo "$nested_workspace"
@@ -276,8 +278,8 @@ write_lib "$nested_workspace/app/crates/fresh" fresh "$unmarked"
 snap "$nested_workspace" current >/dev/null
 run_at "$nested_workspace" "$nested_workspace_base" "" fresh "app/"
 expect_status nested-workspace 101
-if ! grep -F -x -e "cwd ${nested_workspace}/app" "$log" >/dev/null; then
-  fail "FAIL nested-workspace: 没有在 app 目录内调用 cargo"
+if ! grep -F -x -e "clippy-cwd ${nested_workspace}/app" "$log" >/dev/null; then
+  fail "FAIL nested-workspace: 没有在 app 目录内调用 cargo clippy"
 fi
 printf '%s\n' "PASS nested-workspace exit ${status}"
 
