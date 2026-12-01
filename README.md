@@ -210,7 +210,7 @@ jobs:
 
 `rust.yml` 里的 `pr-size` job 直接跑 [`scripts/check-pr-size.sh`](scripts/check-pr-size.sh)，不另起嵌套工作流，所以不占用那五处 pin。它用 `git -c diff.renames=true diff --numstat <base>...<head>` 统计相对 PR base 的新增加删除行数。pr-size 只提醒，不设行数上限；≥1000 行给提醒；保留一个 PR 只做一件事的要求；质量由 clippy、注释检查、变异测试、供应链检查和独立审查把关。计入行数达到 1000 时打印一条 GitHub `::notice::`：「本 PR 计入 N 行，较大。请确认只做一件事，且验收清单每一条都有对应测试。不设行数上限，质量由检查与独立审查把关。」低于 1000 行不打印提醒，只打印计入行数。任意计入行数都退出 0。`diff.renames=true` 钉死重命名检测，纯重命名计 0 行，避免在 `diff.renames=false` 时被记成删除加新增。不计入任意目录下的 `Cargo.lock`，以及路径分量恰好为 `supply-chain` 的目录下的文件。这两类是 cargo 和 cargo-vet 生成的锁文件与审查库，不是手写改动。`numstat` 为 `-` 的二进制文件单独列出，不计入行数。打印总行数和每个计入文件的行数。只在 `pull_request` 上运行，`push` 和 `merge_group` 不跑。
 
-调用方 job id 是 `rust` 时，检查名是 `rust / pr-size`。本仓库直接触发时是 `pr-size`，`ci.yml` 里另一次调用是 `caller / pr-size`。#28 上这三条都在 `pull_request` 成功，`integration_id` 是 `15368`，所以写进 [docs/rulesets/ci-main.json](docs/rulesets/ci-main.json)。仅 ci 仓库必过，调用方仓库只报红。router、billing、template、next、commerce 用的 [docs/rulesets/crate-main.json](docs/rulesets/crate-main.json) 不含这些名字。
+调用方 job id 是 `rust` 时，检查名是 `rust / pr-size`。本仓库直接触发时是 `pr-size`，`ci.yml` 里另一次调用是 `caller / pr-size`。#28 上这三条都在 `pull_request` 成功，`integration_id` 是 `15368`，所以写进 [docs/rulesets/ci-main.json](docs/rulesets/ci-main.json)。行数本身不再失败，任何仓库都不会因此报红。router、billing、template、next、commerce 用的 [docs/rulesets/crate-main.json](docs/rulesets/crate-main.json) 不含这些名字。
 
 ### 8. PR 正文
 

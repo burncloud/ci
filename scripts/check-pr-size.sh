@@ -60,28 +60,27 @@ while IFS=$'\t' read -r added deleted path || [[ -n "${path:-}" ]]; do
 done < <(git -C "$repo" -c core.quotepath=false -c diff.renames=true diff --numstat "${base}...${head}")
 
 emit() {
-  local stream=$1
   local entry path lines added deleted
   if [[ ${#counted[@]} -gt 0 ]]; then
     for entry in "${counted[@]}"; do
       IFS=$'\t' read -r lines added deleted path <<<"$entry"
-      echo "pr-size: ${lines} 行  ${path}  (+${added} -${deleted})" >&"$stream"
+      echo "pr-size: ${lines} 行  ${path}  (+${added} -${deleted})"
     done
   fi
   if [[ ${#binaries[@]} -gt 0 ]]; then
     for path in "${binaries[@]}"; do
-      echo "pr-size: 二进制，不计入行数  ${path}" >&"$stream"
+      echo "pr-size: 二进制，不计入行数  ${path}"
     done
   fi
   if [[ ${#skipped[@]} -gt 0 ]]; then
     for path in "${skipped[@]}"; do
-      echo "pr-size: 已忽略  ${path}" >&"$stream"
+      echo "pr-size: 已忽略  ${path}"
     done
   fi
 }
 
 echo "pr-size: ${total} 行"
-emit 1
+emit
 if [[ "$total" -ge "$ADVISORY" ]]; then
   echo "::notice::本 PR 计入 ${total} 行，较大。请确认只做一件事，且验收清单每一条都有对应测试。不设行数上限，质量由检查与独立审查把关。"
 fi
