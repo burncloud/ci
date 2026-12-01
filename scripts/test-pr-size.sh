@@ -44,6 +44,35 @@ run_check() {
   bash "$check" "$base" "$head" "$dir"
 }
 
+count_marker() {
+  local text=$1
+  local needle=$2
+  local n=0
+  local rest=$text
+  while [[ "$rest" == *"$needle"* ]]; do
+    rest=${rest#*"$needle"}
+    n=$((n + 1))
+  done
+  printf '%s\n' "$n"
+}
+
+capture_check() {
+  local dir=$1
+  local base=$2
+  local head=$3
+  local err_file
+  err_file=$(mktemp)
+  check_status=0
+  check_out=$(run_check "$dir" "$base" "$head" 2>"$err_file") || check_status=$?
+  check_err=$(cat -- "$err_file")
+  rm -f -- "$err_file"
+}
+
+show_streams() {
+  printf '%s\n' "$check_out" >&2
+  printf '%s\n' "$check_err" >&2
+}
+
 expect_ok() {
   local name=$1
   local dir=$2
@@ -51,29 +80,27 @@ expect_ok() {
   local head=$4
   local total=$5
   shift 5
-  local status=0
-  local out
-  out=$(run_check "$dir" "$base" "$head" 2>&1) || status=$?
-  if [[ "$status" -ne 0 ]]; then
-    echo "FAIL ${name}: 应当通过，实际 exit ${status}" >&2
-    printf '%s\n' "$out" >&2
+  capture_check "$dir" "$base" "$head"
+  if [[ "$check_status" -ne 0 ]]; then
+    echo "FAIL ${name}: 应当通过，实际 exit ${check_status}" >&2
+    show_streams
     exit 1
   fi
-  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$out"; then
+  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$check_out"; then
     echo "FAIL ${name}: 缺少计入行数（预期 ${total} 行）" >&2
-    printf '%s\n' "$out" >&2
+    show_streams
     exit 1
   fi
-  if grep -F -e '::notice::' >/dev/null <<<"$out"; then
+  if [[ "$(count_marker "$check_out" '::notice::')" -ne 0 || "$(count_marker "$check_err" '::notice::')" -ne 0 ]]; then
     echo "FAIL ${name}: 低于 1000 行不应打印提醒" >&2
-    printf '%s\n' "$out" >&2
+    show_streams
     exit 1
   fi
   local needle
   for needle in "$@"; do
-    if ! grep -F -e "$needle" >/dev/null <<<"$out"; then
+    if ! grep -F -e "$needle" >/dev/null <<<"$check_out"; then
       echo "FAIL ${name}: 输出没有 ${needle}" >&2
-      printf '%s\n' "$out" >&2
+      show_streams
       exit 1
     fi
   done
@@ -87,36 +114,44 @@ expect_advisory() {
   local head=$4
   local total=$5
   shift 5
-  local status=0
-  local out
   local notice
-  out=$(run_check "$dir" "$base" "$head" 2>&1) || status=$?
-  if [[ "$status" -ne 0 ]]; then
-    echo "FAIL ${name}: 应当通过，实际 exit ${status}" >&2
-    printf '%s\n' "$out" >&2
+  capture_check "$dir" "$base" "$head"
+  if [[ "$check_status" -ne 0 ]]; then
+    echo "FAIL ${name}: 应当通过，实际 exit ${check_status}" >&2
+    show_streams
     exit 1
   fi
-  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$out"; then
+  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$check_out"; then
     echo "FAIL ${name}: 缺少计入行数（预期 ${total} 行）" >&2
-    printf '%s\n' "$out" >&2
+    show_streams
     exit 1
   fi
   notice="::notice::本 PR 计入 ${total} 行，较大。请确认只做一件事，且验收清单每一条都有对应测试。不设行数上限，质量由检查与独立审查把关。"
-  if ! grep -F -x -e "$notice" >/dev/null <<<"$out"; then
-    echo "FAIL ${name}: 缺少提醒" >&2
-    printf '%s\n' "$out" >&2
+  if [[ "$(count_marker "$check_err" '::notice::')" -ne 0 ]]; then
+    echo "FAIL ${name}: 错误输出中不应有 ::notice::" >&2
+    show_streams
     exit 1
   fi
-  if grep -F -e '::error::' >/dev/null <<<"$out"; then
+  if [[ "$(count_marker "$check_out" '::notice::')" -ne 1 ]]; then
+    echo "FAIL ${name}: ::notice:: 应在正常输出中恰好出现一次" >&2
+    show_streams
+    exit 1
+  fi
+  if ! grep -F -x -e "$notice" >/dev/null <<<"$check_out"; then
+    echo "FAIL ${name}: 缺少提醒" >&2
+    show_streams
+    exit 1
+  fi
+  if [[ "$(count_marker "$check_out" '::error::')" -ne 0 || "$(count_marker "$check_err" '::error::')" -ne 0 ]]; then
     echo "FAIL ${name}: 提醒不能是 error" >&2
-    printf '%s\n' "$out" >&2
+    show_streams
     exit 1
   fi
   local needle
   for needle in "$@"; do
-    if ! grep -F -e "$needle" >/dev/null <<<"$out"; then
+    if ! grep -F -e "$needle" >/dev/null <<<"$check_out"; then
       echo "FAIL ${name}: 输出没有 ${needle}" >&2
-      printf '%s\n' "$out" >&2
+      show_streams
       exit 1
     fi
   done
@@ -182,7 +217,7 @@ head_binary_over=$(git -C "$binary_over" rev-parse HEAD)
 expect_ok binary-over "$binary_over" "$base_binary_over" "$head_binary_over" 401 \
   "pr-size: 401 行  src/lib.rs  (+401 -0)" \
   "pr-size: 二进制，不计入行数  blob.bin"
-if grep -E 'pr-size: 40[0-9]+ 行  blob.bin' >/dev/null <<<"$(run_check "$binary_over" "$base_binary_over" "$head_binary_over" 2>&1 || true)"; then
+if grep -E 'pr-size: 40[0-9]+ 行  blob.bin' >/dev/null <<<"$(run_check "$binary_over" "$base_binary_over" "$head_binary_over" || true)"; then
   echo "FAIL binary-over: 二进制不应计入按文件行数" >&2
   exit 1
 fi
@@ -253,6 +288,16 @@ head_advisory=$(git -C "$advisory" rev-parse HEAD)
 expect_advisory advisory-1000 "$advisory" "$base_advisory" "$head_advisory" 1000 \
   "pr-size: 1000 行  src/lib.rs  (+1000 -0)" \
   "pr-size: 已忽略  Cargo.lock"
+
+advisory_over=$(new_repo)
+write_lines "$advisory_over/README.md" 1
+commit "$advisory_over" base
+base_advisory_over=$(git -C "$advisory_over" rev-parse HEAD)
+write_lines "$advisory_over/src/lib.rs" 1001
+commit "$advisory_over" add-1001
+head_advisory_over=$(git -C "$advisory_over" rev-parse HEAD)
+expect_advisory advisory-1001 "$advisory_over" "$base_advisory_over" "$head_advisory_over" 1001 \
+  "pr-size: 1001 行  src/lib.rs  (+1001 -0)"
 
 if ! awk '
   $0 ~ /^  pr-size:/ { in_job = 1; next }
