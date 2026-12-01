@@ -131,7 +131,7 @@ PR 上的自检只查格式：五处 `uses` 都是这个形式，五个 sha 相�
 
 其余 `//` 和 `/* */`（包括 `/** */`）都报 `文件:行号`。字符串、原始字符串、字节串、c 字符串和字符字面量里的 `//` 会跳过。
 
-`lint / comments` 还跑 [`scripts/check-rustfmt-skip.py`](scripts/check-rustfmt-skip.py)，扫同一批 `*.rs`，拒绝外属性 `#[rustfmt::skip]` 和内属性 `#![rustfmt::skip]`，允许 `#[ rustfmt :: skip ]` 这类空白差异，也抓 `#[cfg_attr(..., rustfmt::skip)]`（含嵌套 `cfg_attr`）以及 `r#rustfmt`、`r#skip` 这类原始标识符写法。它复用 `check-comments.py` 的 Rust 分词器和文件遍历，只检查真正的属性，字符串、原始字符串、字符字面量和注释里的同样文字不会误报。共享分词器不产出 `:`，所以属性路径里的 `::` 由本脚本按源文本自行识别；判定要求路径是 `rustfmt :: skip`，中间可以隔空白或注释，`#[rustfmt skip]`、`#[doc = stringify!(rustfmt::skip)]` 这类同名词不会命中。
+`lint / comments` 还跑 [`scripts/check-rustfmt-skip.py`](scripts/check-rustfmt-skip.py)，扫同一批 `*.rs`，拒绝外属性 `#[rustfmt::skip]` 和内属性 `#![rustfmt::skip]`，允许 `#[ rustfmt :: skip ]` 这类空白差异，也抓 `#[cfg_attr(..., rustfmt::skip)]`（含嵌套 `cfg_attr`）和 `#[cfg_attr(rustfmt, rustfmt_skip)]` 这类旧式单标识符（单独的 `#[rustfmt_skip]` 不拦），以及 `r#rustfmt`、`r#skip` 这类原始标识符写法。它复用 `check-comments.py` 的 Rust 分词器和文件遍历，只检查真正的属性，字符串、原始字符串、字符字面量和注释里的同样文字不会误报。共享分词器不产出 `:`，所以属性路径里的 `::` 由本脚本按源文本自行识别；判定要求路径是 `rustfmt :: skip`，中间可以隔空白或注释，`#[rustfmt skip]`、`#[doc = stringify!(rustfmt::skip)]` 这类同名词不会命中。
 
 ### 2. 测试 `test.yml`
 

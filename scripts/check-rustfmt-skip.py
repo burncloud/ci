@@ -19,6 +19,12 @@ def mark_separators(src):
     return src.replace("::", f" {PATH_SEPARATOR} ")
 
 
+def cfg_part_is_skip(tokens, start, end):
+    if end - start == 1 and same(tokens[start], "rustfmt_skip"):
+        return True
+    return meta_is_skip(tokens, start, end)
+
+
 def meta_is_skip(tokens, start, end):
     if end - start == 3:
         return same(tokens[start], "rustfmt") and same(tokens[start + 1], PATH_SEPARATOR) and same(tokens[start + 2], "skip")
@@ -34,11 +40,11 @@ def meta_is_skip(tokens, start, end):
         elif token.kind == "punct" and token.text in ")]}":
             depth -= 1
         elif token.kind == "punct" and token.text == "," and depth == 0:
-            if first and meta_is_skip(tokens, part, pos):
+            if first and cfg_part_is_skip(tokens, part, pos):
                 return True
             part = pos + 1
             first = True
-    return first and meta_is_skip(tokens, part, end - 1)
+    return first and cfg_part_is_skip(tokens, part, end - 1)
 
 
 def skip_attributes(tokens):

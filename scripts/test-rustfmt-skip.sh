@@ -182,3 +182,19 @@ expect_fail multiple "$multiple" 'rustfmt-skip: 2 处禁止的 rustfmt::skip 属
 between=$(case_dir between)
 printf '%s\n' '#!' '// EXTERNAL: https://example.com' '[rustfmt::skip]' '#' '// EXTERNAL: https://example.com' '[rustfmt::skip]' 'pub struct A;' '# // EXTERNAL: https://example.com' '[rustfmt::skip]' 'pub struct B;' '#' '' '[rustfmt::skip]' 'pub struct C;' >"$between/lib.rs"
 expect_fail comment-between "$between" 'rustfmt-skip: 4 处禁止的 rustfmt::skip 属性。'
+
+bare=$(case_dir bare)
+printf '%s\n' '#![rustfmt_skip]' '#[rustfmt_skip]' '#[r#rustfmt_skip]' 'pub struct Bare;' >"$bare/lib.rs"
+expect_ok bare "$bare"
+
+cfg_legacy=$(case_dir cfg_legacy)
+cat >"$cfg_legacy/lib.rs" <<'EOF'
+#![cfg_attr(rustfmt, rustfmt_skip)]
+#[cfg_attr(rustfmt, rustfmt_skip)]
+#[cfg_attr(all(rustfmt), rustfmt_skip)]
+#[cfg_attr(any(rustfmt), rustfmt_skip)]
+#[cfg_attr(unix, cfg_attr(rustfmt, rustfmt_skip))]
+#[cfg_attr(rustfmt, r#rustfmt_skip)]
+#[ cfg_attr( rustfmt , /* x */ rustfmt_skip ) ]
+EOF
+expect_fail cfg-attr-legacy "$cfg_legacy" 'rustfmt-skip: 7 处禁止的 rustfmt::skip 属性。' 'lib.rs:1:' 'lib.rs:2:' 'lib.rs:3:' 'lib.rs:4:' 'lib.rs:5:' 'lib.rs:6:' 'lib.rs:7:'
