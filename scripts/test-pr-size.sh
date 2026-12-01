@@ -91,8 +91,13 @@ expect_ok() {
     show_streams
     exit 1
   fi
-  if [[ "$(count_marker "$check_out" '::notice::')" -ne 0 || "$(count_marker "$check_err" '::notice::')" -ne 0 ]]; then
-    echo "FAIL ${name}: 低于 1000 行不应打印提醒" >&2
+  if [[ "$(count_marker "$check_err" '::error::')" -ne 0 || "$(count_marker "$check_err" '::notice::')" -ne 0 ]]; then
+    echo "FAIL ${name}: 错误输出里不应有 ::error:: 或 ::notice::" >&2
+    show_streams
+    exit 1
+  fi
+  if [[ "$(count_marker "$check_out" '::error::')" -ne 0 || "$(count_marker "$check_out" '::notice::')" -ne 0 ]]; then
+    echo "FAIL ${name}: 正常输出里不应有 ::error:: 或 ::notice::" >&2
     show_streams
     exit 1
   fi
@@ -107,43 +112,38 @@ expect_ok() {
   echo "PASS ${name}"
 }
 
-expect_advisory() {
+expect_over() {
   local name=$1
   local dir=$2
   local base=$3
   local head=$4
   local total=$5
   shift 5
-  local notice
+  local err_line
   capture_check "$dir" "$base" "$head"
-  if [[ "$check_status" -ne 0 ]]; then
-    echo "FAIL ${name}: 应当通过，实际 exit ${check_status}" >&2
+  if [[ "$check_status" -ne 1 ]]; then
+    echo "FAIL ${name}: 应当 exit 1，实际 exit ${check_status}" >&2
     show_streams
     exit 1
   fi
-  if ! grep -F -x -e "pr-size: ${total} 行" >/dev/null <<<"$check_out"; then
-    echo "FAIL ${name}: 缺少计入行数（预期 ${total} 行）" >&2
+  err_line="::error::本 PR 计入 ${total} 行，超过上限 1000。应拆成多个只做一件事的 PR，或确认生成文件没有被排除。"
+  if [[ "$(count_marker "$check_err" '::error::')" -ne 1 ]]; then
+    echo "FAIL ${name}: 错误输出中 ::error:: 应恰好出现一次" >&2
     show_streams
     exit 1
   fi
-  notice="::notice::本 PR 计入 ${total} 行，较大。请确认只做一件事，且验收清单每一条都有对应测试。不设行数上限，质量由检查与独立审查把关。"
+  if ! grep -F -x -e "$err_line" >/dev/null <<<"$check_err"; then
+    echo "FAIL ${name}: 错误输出缺少失败说明" >&2
+    show_streams
+    exit 1
+  fi
+  if [[ "$(count_marker "$check_out" '::error::')" -ne 0 || "$(count_marker "$check_out" '::notice::')" -ne 0 ]]; then
+    echo "FAIL ${name}: 正常输出中不应有 ::error:: 或 ::notice::" >&2
+    show_streams
+    exit 1
+  fi
   if [[ "$(count_marker "$check_err" '::notice::')" -ne 0 ]]; then
     echo "FAIL ${name}: 错误输出中不应有 ::notice::" >&2
-    show_streams
-    exit 1
-  fi
-  if [[ "$(count_marker "$check_out" '::notice::')" -ne 1 ]]; then
-    echo "FAIL ${name}: ::notice:: 应在正常输出中恰好出现一次" >&2
-    show_streams
-    exit 1
-  fi
-  if ! grep -F -x -e "$notice" >/dev/null <<<"$check_out"; then
-    echo "FAIL ${name}: 缺少提醒" >&2
-    show_streams
-    exit 1
-  fi
-  if [[ "$(count_marker "$check_out" '::error::')" -ne 0 || "$(count_marker "$check_err" '::error::')" -ne 0 ]]; then
-    echo "FAIL ${name}: 提醒不能是 error" >&2
     show_streams
     exit 1
   fi
@@ -277,26 +277,26 @@ expect_ok under-999 "$under" "$base_under" "$head_under" 999 \
   "pr-size: 已忽略  Cargo.lock" \
   "pr-size: 已忽略  supply-chain/audits.toml"
 
-advisory=$(new_repo)
-write_lines "$advisory/README.md" 1
-commit "$advisory" base
-base_advisory=$(git -C "$advisory" rev-parse HEAD)
-write_lines "$advisory/src/lib.rs" 1000
-write_lines "$advisory/Cargo.lock" 10
-commit "$advisory" add-1000
-head_advisory=$(git -C "$advisory" rev-parse HEAD)
-expect_advisory advisory-1000 "$advisory" "$base_advisory" "$head_advisory" 1000 \
+limit=$(new_repo)
+write_lines "$limit/README.md" 1
+commit "$limit" base
+base_limit=$(git -C "$limit" rev-parse HEAD)
+write_lines "$limit/src/lib.rs" 1000
+write_lines "$limit/Cargo.lock" 10
+commit "$limit" add-1000
+head_limit=$(git -C "$limit" rev-parse HEAD)
+expect_ok exact-1000 "$limit" "$base_limit" "$head_limit" 1000 \
   "pr-size: 1000 行  src/lib.rs  (+1000 -0)" \
   "pr-size: 已忽略  Cargo.lock"
 
-advisory_over=$(new_repo)
-write_lines "$advisory_over/README.md" 1
-commit "$advisory_over" base
-base_advisory_over=$(git -C "$advisory_over" rev-parse HEAD)
-write_lines "$advisory_over/src/lib.rs" 1001
-commit "$advisory_over" add-1001
-head_advisory_over=$(git -C "$advisory_over" rev-parse HEAD)
-expect_advisory advisory-1001 "$advisory_over" "$base_advisory_over" "$head_advisory_over" 1001 \
+over_limit=$(new_repo)
+write_lines "$over_limit/README.md" 1
+commit "$over_limit" base
+base_over_limit=$(git -C "$over_limit" rev-parse HEAD)
+write_lines "$over_limit/src/lib.rs" 1001
+commit "$over_limit" add-1001
+head_over_limit=$(git -C "$over_limit" rev-parse HEAD)
+expect_over over-1001 "$over_limit" "$base_over_limit" "$head_over_limit" 1001 \
   "pr-size: 1001 行  src/lib.rs  (+1001 -0)"
 
 if ! awk '
