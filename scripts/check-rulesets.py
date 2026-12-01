@@ -392,7 +392,10 @@ def self_test_ci_pr_checks():
             if context not in ci:
                 fail(f"ci-main.json 必须包含 {context}")
             if context in crate:
-                fail(f"crate-main.json 不能包含 {context}，调用方仓库只报红")
+                if name == "pr-size":
+                    fail(f"crate-main.json 不能包含 {context}，计入行数超过 1000 失败，调用方不设为必需检查")
+                else:
+                    fail(f"crate-main.json 不能包含 {context}，调用方仓库只报红")
 
 
 def main():
