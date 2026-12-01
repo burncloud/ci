@@ -1,3 +1,4 @@
+import functools
 import os
 import re
 import sys
@@ -248,7 +249,7 @@ def tokenize(src):
             tokens.append(Token("ident", line, line, src[index:end]))
             index = end
             continue
-        if ch in "#![]{}()<>=,:":
+        if ch in "#![]{}()<>=,:;":
             tokens.append(Token("punct", line, line, ch))
             index += 1
             continue
@@ -269,6 +270,7 @@ class FileChecker:
         self.rel = rel
         self.tokens = tokens
         self.errors = []
+        self.item_keyword = functools.cache(self.item_keyword)
         self.frames = [
             {"kind": "file", "preamble": True, "exportable": True, "pub_trait": False}
         ]
@@ -288,15 +290,18 @@ class FileChecker:
             cursor += 1
         return cursor
 
-    def item_keyword(self, brace):
+    def item_keyword(self, brace, opener=None):
         cursor = brace - 1
-        seen = 0
-        while cursor >= 0 and seen < 40:
+        while cursor >= 0:
             token = self.tokens[cursor]
-            seen += token.text != ":"
             if token.text in {"{", "}"}:
                 return -1
-            if token.kind == "ident" and token.text in {
+            if token.kind == "punct" and token.text in ")]>":
+                found = self.item_keyword(cursor, "([<"[")]>".index(token.text)])
+                cursor = cursor if found < 0 and token.text == ">" else found
+            elif token.kind == "punct" and token.text in "([<;":
+                return cursor if token.text == opener else -1
+            elif opener is None and token.kind == "ident" and token.text in {
                 "struct",
                 "enum",
                 "union",

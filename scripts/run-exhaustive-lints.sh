@@ -2,6 +2,7 @@
 set -euo pipefail
 
 wd=$(python3 -c 'import posixpath, sys; print(posixpath.normpath(sys.argv[1]))' "${WORKING_DIRECTORY:-.}")
+case "$wd" in /* | .. | ../*) echo "exhaustive: 工作区路径非法（绝对路径或越出仓库根）: ${WORKING_DIRECTORY:-.}" >&2; exit 1 ;; esac
 mode=${SEMVER_BASELINE:-auto}
 base_sha=${BASE_SHA:-}
 

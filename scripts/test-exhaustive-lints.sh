@@ -265,6 +265,9 @@ for wd in app/ app/. app/./ app//. app/foo/..; do
   expect_not_clippy "subdir ${wd}" oldlib
   printf '%s\n' "PASS subdir-wd ${wd} exit ${status}"
 done
+for wd in "$subdir/app" .. ../subdir/app app/../../subdir/app; do
+  run_at "$subdir" "$subdir_base" "" "" "$wd"; expect_status "bad-wd ${wd}" 1; expect_line "bad-wd ${wd}" "exhaustive: 工作区路径非法（绝对路径或越出仓库根）: ${wd}"
+done
 
 nested_workspace=${tmp}/nested-workspace
 init_repo "$nested_workspace"
@@ -394,12 +397,7 @@ if command -v cargo >/dev/null && cargo clippy --version >/dev/null 2>&1; then
     ) >"$out" 2>&1 || status=$?
   }
 
-  lock() {
-    local dir=$1
-    ( cd "$dir" && cargo generate-lockfile --offline >/dev/null 2>&1 ) \
-      || ( cd "$dir" && cargo generate-lockfile >/dev/null 2>&1 ) \
-      || true
-  }
+  lock() { ( cd "$1" && cargo generate-lockfile --offline ) || { printf '%s\n' "FAIL lock: 离线生成 $1/Cargo.lock 失败" >&2; exit 1; }; }
 
   real_fail=${tmp}/real-fail
   init_repo "$real_fail"
