@@ -54,7 +54,7 @@ jobs:
 
 调用方 `uses` 用 `@latest`。也可以钉 40 位完整 SHA，或不可移动的 `vX.Y.Z`。禁止 `v1` 这类别的浮动标签，也禁止分支名。`latest` 只接受这一个小写名字。SHA 接受大小写十六进制，`v` 只小写。检查在 [`scripts/check-pinned-ref.sh`](scripts/check-pinned-ref.sh)。
 
-只给 `release-ready` 为绿的 main 提交打 `vX.Y.Z`。这个标签创建后不能改、不能删。然后再把 `latest` 移到同一个提交。调用方跟着 `latest` 前进；要钉死某一次发布就改用那个 `vX.Y.Z` 或提交 SHA。
+合并到 `main` 且该提交的 CI 全绿后，由仓库管理员或 Cursor GitHub App 把 `latest` 移到该提交，不再打新的 `vX.Y.Z`。已有的历史 `vX.Y.Z` 标签仍保持不可改、不可删。调用方跟着 `latest` 前进；要钉死某一次提交就改用 40 位提交 SHA。
 
 Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`）可以创建 `v*`，也可以创建并移动 `latest`。它不能修改或删除已有的 `v*`，也不能删除 `latest`。仓库管理员同样只能创建 `v*` 和移动 `latest`。
 
@@ -62,7 +62,7 @@ Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`
 
 | 引用 | 结果 |
 | --- | --- |
-| `@latest` | 指向当前发布。每次发版后移到新的 `vX.Y.Z`。 |
+| `@latest` | 指向当前发布。合并到 main 且 CI 全绿后移到该提交。 |
 | `@<40 位 SHA>` | 固定在那一次提交。 |
 | `@vX.Y.Z` | 固定在这个三位版本标签上。标签不要移动，也不要删除。 |
 | `@v1`、`@Latest`、分支名 | 禁止。 |
@@ -73,16 +73,13 @@ Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`
 
 脚本和默认 `deny.toml` 用 `actions/checkout` 取工作流定义仓库的 `job.workflow_sha`，放到 `.burncloud-ci`，不再从 `raw.githubusercontent.com` 下载。
 
-可复用工作流里再调用本仓库的工作流，写成 `burncloud/ci/.github/workflows/<file>.yml@<40 位小写 sha>`。`./` 和 `$/` 在别的仓库 push 到 main 时都按调用方仓库解析，解析阶段就失败。v1.2.2 的 `$/` 已经在 billing 的 push 上这样失败过。
+可复用工作流里再调用本仓库的工作流，统一写成 `burncloud/ci/.github/workflows/<file>.yml@latest`。`./` 和 `$/` 在别的仓库 push 到 main 时都按调用方仓库解析，解析阶段就失败。v1.2.2 的 `$/` 已经在 billing 的 push 上这样失败过。
 
-PR 上的自检只查格式：五处 `uses` 都是这个形式，五个 sha 相同，是 40 位小写十六进制，并且是 `origin/main` 的祖先。不比较文件内容。
+[`scripts/check-reusable-uses.sh`](scripts/check-reusable-uses.sh) 校验可复用工作流里的 `uses`：禁止 `./` 和 `$/`，调用本仓库工作流必须写 `@latest`（不再用 40 位 sha），调用第三方 action 必须钉 40 位小写 sha。
 
-`release-ready` 只在 push 到 main 时跑 `bash scripts/check-nested-workflow-pin.sh --release`。它不在必需检查里。这一模式在格式检查之外，比较钉住的 sha 和当前 HEAD 的整棵树，只排除 `.github/workflows/rust.yml` 和 `.github/workflows/ci.yml`。嵌套 job 用 `job.workflow_sha` 取 `scripts/`、`deny.toml` 和其他文件，所以这些也要和钉住的 sha 一致。
+因为 `rust.yml` 的嵌套引用指向 `@latest`，本仓库 PR 上 `rust.yml` 里的嵌套 job 会拉到旧的 `latest`；因此 `.github/workflows/ci.yml` 用相对路径 `./` 直接调用 `lint.yml`（`lint-self`）、`test.yml`（`postgres`）、`supply-chain.yml`（`supply-chain-self`）、`api.yml`（`api-self`）和 `protect.yml`（`protect-self`），在 PR 上直接验证本分支的嵌套工作流与脚本改动。
 
-改 `lint.yml`、`test.yml`、`supply-chain.yml`、`api.yml`、`protect.yml`，以及 `scripts/`、`deny.toml` 这些被 checkout 的文件，分两个 PR。不能在同一个 PR 里把 sha 拨到「这个 PR 里改这些文件的那个提交」：合并是 squash，合并提交的 sha 要到合并之后才存在，PR 里的中间提交也不会留在 main 的历史上，拨过去之后它不是 `origin/main` 的祖先。
-
-1. 只改这些文件，不要改 `rust.yml` 里的 sha。sha 仍是当时 `origin/main` 上的旧提交，格式检查通过，这一 PR 可以全绿。合并后的 squash 提交记为 S。main 上的 `release-ready` 会红，表示当前不能发版。这一步的 PR 里，`rust.yml` 调用的还是钉住的旧嵌套文件。新改的嵌套文件和脚本不会在这一步经过 `rust.yml` 跑一遍。
-2. 从包含 S 的 main 再开一个 PR，只把 `rust.yml` 五处 sha 改成 S。S 已经在 `origin/main` 上。这一步 `ci.yml` 的 `rust` 和 `caller` 会用新 sha，新改动第一次真正运行。这一 PR 必须全绿才能发版。squash 合并后 `release-ready` 恢复绿色。只给这个绿色的 main 提交打 `vX.Y.Z`，再移动 `latest`。
+改 `lint.yml`、`test.yml`、`supply-chain.yml`、`api.yml`、`protect.yml` 以及 `scripts/`、`deny.toml` 时不再需要两步 PR，也不再需要 `release-ready` 检查。单 PR 合并到 `main` 且该提交的 CI 全绿后，由仓库管理员或 Cursor GitHub App 把 `latest` 标签移到该提交即完成发版。
 
 ## 接口兼容
 
@@ -203,7 +200,7 @@ jobs:
 
 ### 6. 只放行 Rust 仓库文件
 
-`rust.yml` 里的 `rust-only` job 直接跑 [`scripts/check-rust-only.sh`](scripts/check-rust-only.sh)，不另起嵌套工作流，所以不占用那五处 pin。它用 `git ls-files -s` 扫描调用方仓库的已跟踪条目，只认白名单，没有黑名单。index mode `160000` 的子模块和 mode `120000` 的符号链接不论名字一律失败。
+`rust.yml` 里的 `rust-only` job 直接跑 [`scripts/check-rust-only.sh`](scripts/check-rust-only.sh)，不另起嵌套工作流。它用 `git ls-files -s` 扫描调用方仓库的已跟踪条目，只认白名单，没有黑名单。index mode `160000` 的子模块和 mode `120000` 的符号链接不论名字一律失败。
 
 放行：`*.rs`；`Cargo.toml`、`Cargo.lock`；`rust-toolchain`、`rust-toolchain.toml`；所有 `*.toml`；`supply-chain/` 下的 `*.lock`；`*.md`；`.github/` 下的 `*.yml`、`*.yaml`，以及 `.github/CODEOWNERS`；直接位于名为 `migrations` 的目录里的 `*.sql`（`migrations/*.sql` 和 `**/migrations/*.sql`）；`.gitignore`；`LICENSE`、`LICENSE-MIT`、`LICENSE-APACHE`、`LICENSE.md`、`LICENSE.txt`。`migrations` 再下一层的 `.sql`、名字只是包含 `migrations` 的目录，以及 `migrations` 里的其他后缀都不放行。路径都相对仓库根。其余已跟踪文件全部失败，并逐个打印路径。
 
@@ -213,13 +210,13 @@ jobs:
 
 ### 7. PR 大小
 
-`rust.yml` 里的 `pr-size` job 直接跑 [`scripts/check-pr-size.sh`](scripts/check-pr-size.sh)，不另起嵌套工作流，所以不占用那五处 pin。它用 `git -c diff.renames=true diff --numstat <base>...<head>` 统计相对 PR base 的新增加删除行数。计入行数超过 1000 失败，生成文件不计；一个 PR 只做一件事。超过上限时向错误输出打印一条 `::error::`，写明计入行数和上限，并退出 1。小于等于 1000 退出 0。`diff.renames=true` 钉死重命名检测，纯重命名计 0 行，避免在 `diff.renames=false` 时被记成删除加新增。不计入任意目录下的 `Cargo.lock`，以及路径分量恰好为 `supply-chain` 的目录下的文件。这两类是 cargo 和 cargo-vet 生成的锁文件与审查库，不是手写改动。`numstat` 为 `-` 的二进制文件单独列出，不计入行数。打印总行数和每个计入文件的行数。只在 `pull_request` 上运行，`push` 和 `merge_group` 不跑。
+`rust.yml` 里的 `pr-size` job 直接跑 [`scripts/check-pr-size.sh`](scripts/check-pr-size.sh)，不另起嵌套工作流。它用 `git -c diff.renames=true diff --numstat <base>...<head>` 统计相对 PR base 的新增加删除行数。计入行数超过 1000 失败，生成文件不计；一个 PR 只做一件事。超过上限时向错误输出打印一条 `::error::`，写明计入行数和上限，并退出 1。小于等于 1000 退出 0。`diff.renames=true` 钉死重命名检测，纯重命名计 0 行，避免在 `diff.renames=false` 时被记成删除加新增。不计入任意目录下的 `Cargo.lock`，以及路径分量恰好为 `supply-chain` 的目录下的文件。这两类是 cargo 和 cargo-vet 生成的锁文件与审查库，不是手写改动。`numstat` 为 `-` 的二进制文件单独列出，不计入行数。打印总行数和每个计入文件的行数。只在 `pull_request` 上运行，`push` 和 `merge_group` 不跑。
 
 调用方 job id 是 `rust` 时，检查名是 `rust / pr-size`。本仓库直接触发时是 `pr-size`，`ci.yml` 里另一次调用是 `caller / pr-size`。#28 上这三条都在 `pull_request` 成功，`integration_id` 是 `15368`，所以写进 [docs/rulesets/ci-main.json](docs/rulesets/ci-main.json)。计入行数超过 1000 失败，生成文件不计；一个 PR 只做一件事。router、billing、template、next、commerce 用的 [docs/rulesets/crate-main.json](docs/rulesets/crate-main.json) 不含这些名字，调用方仓库失败不挡合并。
 
 ### 8. PR 正文
 
-`rust.yml` 里的 `pr-body` job 直接跑 [`scripts/check-pr-body.sh`](scripts/check-pr-body.sh)，不另起嵌套工作流，所以不占用那五处 pin。只在 `pull_request` 上运行，`push` 和 `merge_group` 不跑。运行时请求 `GET /repos/{owner}/{repo}/pulls/{number}` 读取当前正文，不用事件 payload 里的旧正文。编辑正文后重跑这次检查会读到新内容。只改正文不会自动触发；调用方要在 `pull_request.types` 里保留 `opened`、`synchronize`、`reopened`，并加上 `edited`。正文放进环境变量 `PR_BODY` 再交给脚本，不拼进 shell。
+`rust.yml` 里的 `pr-body` job 直接跑 [`scripts/check-pr-body.sh`](scripts/check-pr-body.sh)，不另起嵌套工作流。只在 `pull_request` 上运行，`push` 和 `merge_group` 不跑。运行时请求 `GET /repos/{owner}/{repo}/pulls/{number}` 读取当前正文，不用事件 payload 里的旧正文。编辑正文后重跑这次检查会读到新内容。只改正文不会自动触发；调用方要在 `pull_request.types` 里保留 `opened`、`synchronize`、`reopened`，并加上 `edited`。正文放进环境变量 `PR_BODY` 再交给脚本，不拼进 shell。
 
 ATX 标题行才算：行首最多 3 个空格，接着 1 到 6 个 `#`，再一个空格，内容去掉首尾空白和可选的收尾 `#` 后必须正好是「修正了哪些旧问题」。标题文字前后的空白先去掉，行内多几个空格仍然算。正文里的 CR 先去掉，CRLF 和 LF 一样。围栏代码块里的同名行不算。HTML 注释里的同名行也不算，注释可以跨行；先按围栏切，围栏外再去掉 `<!--` 到 `-->`，没闭合的注释一直算到正文结尾。没有这个标题就失败，并输出一句中文原因。
 
@@ -237,7 +234,7 @@ jobs:
 
 ### 9. 非 Unix 目标
 
-`rust.yml` 里的 `non-unix` job 直接跑 [`scripts/run-non-unix.sh`](scripts/run-non-unix.sh)，不另起嵌套工作流，所以不占用那五处 pin。默认对所有调用方开启，不读 `inputs.targets`，调用方不用再传 windows 目标。
+`rust.yml` 里的 `non-unix` job 直接跑 [`scripts/run-non-unix.sh`](scripts/run-non-unix.sh)，不另起嵌套工作流。默认对所有调用方开启，不读 `inputs.targets`，调用方不用再传 windows 目标。
 
 运行器是 `ubuntu-24.04`。目标是 `x86_64-pc-windows-gnu`（`cfg(not(unix))` 成立）。脚本在目标还没安装时执行 `rustup target add`。`cargo check` 和 `cargo clippy` 都不生成代码、也不链接。对 `tests/fixture` 和只有 `fn main()` 的二进制 crate，这两条命令在没有 `gcc-mingw-w64` 时已经通过，所以这个 job 不安装链接器。
 
@@ -257,7 +254,7 @@ clippy 不把 `--all-targets` 和 lint 写在同一条命令里。一条命令�
 
 ## 本仓库自测
 
-[`tests/fixture`](tests/fixture) 带 proptest、`fuzz/`、`supply-chain/`，以及 `[lints.rust] unsafe_code = "forbid"`。`ci.yml` 用 `uses` 加 `with` 调用 `rust.yml` 两次：一次打开 proptest、fuzz、mutants，并把 semver 基线设为 `9236264ec7b8a7b22c622fd0d0ad69c495b15348`；一次把 `targets` 设为 `wasm32-wasip2`、三个开关关闭。另有一个 job 用 `./.github/workflows/test.yml` 直接调用本仓库的 `test.yml`，`working-directory` 是 [`tests/postgres`](tests/postgres)，`postgres` 和 `run-mutants` 都为 true。这个 crate 的测试在没有 `DATABASE_URL` 时失败，`mutants` 的基线会跑到它。`rust.yml` 自己的 `pull_request` 触发仍会再跑一遍默认输入。只有 `burncloud/ci` 在没有根 `Cargo.toml` 时会回退到 `tests/fixture`。
+[`tests/fixture`](tests/fixture) 带 proptest、`fuzz/`、`supply-chain/`，以及 `[lints.rust] unsafe_code = "forbid"`。`ci.yml` 用 `uses` 加 `with` 调用 `rust.yml` 两次：一次打开 proptest、fuzz、mutants，并把 semver 基线设为 `9236264ec7b8a7b22c622fd0d0ad69c495b15348`；一次把 `targets` 设为 `wasm32-wasip2`、三个开关关闭。另用相对路径 `./` 直接调用本仓库的嵌套工作流：`postgres` 调用 `./.github/workflows/test.yml`（`working-directory` 是 [`tests/postgres`](tests/postgres)，`postgres` 和 `run-mutants` 都为 true；这个 crate 的测试在没有 `DATABASE_URL` 时失败，`mutants` 的基线会跑到它），`protect-self` 调用 `./.github/workflows/protect.yml`，`lint-self` 调用 `./.github/workflows/lint.yml`，`supply-chain-self` 调用 `./.github/workflows/supply-chain.yml`，`api-self` 调用 `./.github/workflows/api.yml`（`semver-baseline` 设为 `9236264ec7b8a7b22c622fd0d0ad69c495b15348`）。`rust.yml` 自己的 `pull_request` 触发仍会再跑一遍默认输入。只有 `burncloud/ci` 在没有根 `Cargo.toml` 时会回退到 `tests/fixture`。
 
 ## 本地复现
 
@@ -278,10 +275,7 @@ bash scripts/run-cargo-vet.sh tests/fixture
 bash scripts/scan-capabilities.sh tests/fixture
 bash scripts/test-semver-checks.sh
 bash scripts/check-reusable-uses.sh .github/workflows
-bash scripts/check-nested-workflow-pin.sh
-bash scripts/check-nested-workflow-pin.sh --release
 bash scripts/test-reusable-uses.sh
-bash scripts/test-nested-workflow-pin.sh
 bash scripts/test-rust-only.sh
 bash scripts/test-pr-size.sh
 bash scripts/test-rustfmt-skip.sh

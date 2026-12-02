@@ -24,7 +24,8 @@ is_reusable() {
   grep -Eq '(^|[^[:alnum:]_])workflow_call([^[:alnum:]_]|$)' "$file"
 }
 
-pinned_re='^burncloud/ci/\.github/workflows/[^/]+\.yml@[0-9a-f]{40}$'
+latest_re='^burncloud/ci/\.github/workflows/[^/]+\.yml@latest$'
+action_sha_re='^[^[:space:]@]+@[0-9a-f]{40}$'
 
 fail=0
 for file in "${files[@]}"; do
@@ -47,8 +48,15 @@ for file in "${files[@]}"; do
       fail=1
       continue
     fi
-    if [[ "$value" == burncloud/ci/.github/workflows/* && ! "$value" =~ $pinned_re ]]; then
-      echo "reusable-uses: ${file} 调用本仓库工作流必须钉 40 位小写 sha: ${value}" >&2
+    if [[ "$value" == burncloud/ci/.github/workflows/* ]]; then
+      if [[ ! "$value" =~ $latest_re ]]; then
+        echo "reusable-uses: ${file} 调用本仓库工作流必须使用 @latest: ${value}" >&2
+        fail=1
+      fi
+      continue
+    fi
+    if [[ ! "$value" =~ $action_sha_re ]]; then
+      echo "reusable-uses: ${file} 调用第三方 action 必须钉 40 位小写 sha: ${value}" >&2
       fail=1
     fi
   done <"$file"
