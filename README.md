@@ -195,7 +195,7 @@ jobs:
 
 不 checkout 调用方仓库，不执行调用方代码。变更列表来自 compare API。`Cargo.toml` 的受保护表用 contents API 读文本再比较。
 
-默认路径只写在 [`scripts/check-protected-paths.sh`](scripts/check-protected-paths.sh)。required workflow 不会传入 `protected-paths`，输入为空时脚本使用这份默认列表。非空输入会整份替换默认列表，不是追加。当前默认值包括 `.github/`、`.cargo/`、`vendor/`、`contracts/`、`supply-chain/`、clippy/rustfmt/deny 配置、`rust-toolchain`、`rust-toolchain.toml`、`unsafe-crates.txt`、删除仓库根 `Cargo.toml`，以及用 TOML 解析器比较的 `lints`、`workspace.lints`、`patch`、`replace`。`build.rs` 不在默认列表里；要保护它就传一整份新的路径列表。
+默认路径只写在 [`scripts/check-protected-paths.sh`](scripts/check-protected-paths.sh)。required workflow 不会传入 `protected-paths`，输入为空时脚本使用这份默认列表。非空输入会整份替换默认列表，不是追加。当前默认值包括 `.github/`、`.cargo/`、`vendor/`、`contracts/`、`supply-chain/`、clippy/rustfmt/deny 配置、`rust-toolchain`、`rust-toolchain.toml`、`unsafe-crates.txt`、删除仓库根 `Cargo.toml`，以及 `Cargo.toml[lints]` 语义校验：仓库根 `Cargo.toml` 和自带 `[workspace]` 表的独立清单用 TOML 解析器比较改前改后的 `lints`、`workspace.lints`、`patch`、`replace`（非根清单新增或删除 `[workspace]` 表也失败）；新增、重命名或复制得到的非根成员清单必须写 `[lints]` 且恰好为 `workspace = true`，同时不得改动 `workspace.lints`、`patch`、`replace`；已存在的非根成员清单只要这四项未变（或原缺 `[lints]` 时改为 `workspace = true`）即放行，删除或改写已有 `[lints]` 失败，`modified` 状态下旧文本为空失败关闭；被整份删除（`removed`）的非根成员清单直接放行。`build.rs` 不在默认列表里；要保护它就传一整份新的路径列表。
 
 豁免只在 `github.repository` 和 `job.workflow_repository` 都是 `burncloud/ci` 时生效。把工作流复制到别的仓库再用相对路径引用，不会再被当成源仓库。fork 上的 `github.repository` 仍是 base 仓库；如果 workflow 也来自 `burncloud/ci`，这次豁免仍会生效。跨仓库的真实行为还要用一个外部 crate 仓库核对。调用方用 `@latest`；要钉死就用 `vX.Y.Z` 或 40 位 SHA。
 

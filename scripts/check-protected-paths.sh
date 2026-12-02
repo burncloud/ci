@@ -78,35 +78,147 @@ if ! grep -Eqv '^[[:space:]]*(#|$)' "$tmp/paths"; then
 fi
 grep -Ev '^[[:space:]]*(#|$)' "$tmp/paths" >"$tmp/patterns" || true
 
-extract_lints() {
-  local file=$1
-  python3 - "$file" <<'PY'
-import json
+check_cargo_toml() {
+  local path=$1
+  local before=$2
+  local after=$3
+  python3 - "$path" "$before" "$after" "$changed" <<'PY'
 import sys
 import tomllib
 from pathlib import Path
 
-path = Path(sys.argv[1])
-raw = path.read_bytes() if path.is_file() else b""
-if not raw.strip():
-    doc = {}
-else:
+path_str, before_arg, after_arg, changed_arg = sys.argv[1:5]
+
+
+def load_toml(file_arg, label):
+    file_path = Path(file_arg)
+    raw = file_path.read_bytes()
+    if not raw.strip():
+        return {}, True
     try:
-        doc = tomllib.loads(raw.decode())
+        return tomllib.loads(raw.decode()), False
     except Exception as exc:
-        print(f"protected: 无法解析 {path}: {exc}", file=sys.stderr)
+        print(f"protected: {path_str} 的{label}文本无法解析 ({file_path}): {exc}", file=sys.stderr)
         sys.exit(2)
-workspace = doc.get("workspace")
-workspace_lints = None
-if isinstance(workspace, dict):
-    workspace_lints = workspace.get("lints")
-picked = {
-    "lints": doc.get("lints"),
-    "workspace.lints": workspace_lints,
-    "patch": doc.get("patch"),
-    "replace": doc.get("replace"),
-}
-print(json.dumps(picked, sort_keys=True, separators=(",", ":")))
+
+
+def statuses_for_path(changed_file, target_path):
+    statuses = set()
+    for line in Path(changed_file).read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+        if not line:
+            continue
+        if "\t" in line:
+            status, entry_path = line.split("\t", 1)
+        else:
+            status, entry_path = "", line
+        if entry_path == target_path:
+            statuses.add(status)
+    return statuses
+
+
+def strict_equal(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            strict_equal(left[k], right[k]) for k in left
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            strict_equal(x, y) for x, y in zip(left, right)
+        )
+    return left == right
+
+
+def has_workspace(doc):
+    return isinstance(doc.get("workspace"), dict)
+
+
+def workspace_lints(doc):
+    workspace = doc.get("workspace")
+    if isinstance(workspace, dict):
+        return workspace.get("lints")
+    return None
+
+
+def is_workspace_lints_only(lints):
+    return (
+        isinstance(lints, dict)
+        and len(lints) == 1
+        and "workspace" in lints
+        and lints["workspace"] is True
+    )
+
+
+def check_root_like(before_doc, after_doc):
+    if (
+        not strict_equal(workspace_lints(before_doc), workspace_lints(after_doc))
+        or not strict_equal(before_doc.get("patch"), after_doc.get("patch"))
+        or not strict_equal(before_doc.get("replace"), after_doc.get("replace"))
+        or not strict_equal(before_doc.get("lints"), after_doc.get("lints"))
+    ):
+        print(f"protected: {path_str} 的 lints、workspace.lints、patch 或 replace 发生了变化")
+        sys.exit(1)
+
+
+before_doc, before_empty = load_toml(before_arg, "旧")
+after_doc, after_empty = load_toml(after_arg, "新")
+statuses = statuses_for_path(changed_arg, path_str)
+is_removed_only = bool(statuses) and statuses == {"removed"}
+
+if before_empty and bool(statuses & {"modified", "changed"}):
+    print(f"protected: {path_str} 在修改状态下旧文本为空，拒绝放行")
+    sys.exit(1)
+
+if path_str == "Cargo.toml":
+    check_root_like(before_doc, after_doc)
+    if after_empty and not is_removed_only:
+        print(f"protected: {path_str} 的新文本为空，拒绝放行")
+        sys.exit(1)
+    sys.exit(0)
+
+if after_empty and is_removed_only:
+    sys.exit(0)
+
+if has_workspace(before_doc) or has_workspace(after_doc):
+    check_root_like(before_doc, after_doc)
+    if has_workspace(before_doc) != has_workspace(after_doc):
+        print(f"protected: {path_str} 新增或删除了 [workspace] 表")
+        sys.exit(1)
+    sys.exit(0)
+
+if (
+    not strict_equal(workspace_lints(before_doc), workspace_lints(after_doc))
+    or not strict_equal(before_doc.get("patch"), after_doc.get("patch"))
+    or not strict_equal(before_doc.get("replace"), after_doc.get("replace"))
+):
+    print(f"protected: {path_str} 的 workspace.lints、patch 或 replace 发生了变化")
+    sys.exit(1)
+
+before_lints = before_doc.get("lints")
+after_lints = after_doc.get("lints")
+
+if before_lints is not None and not strict_equal(before_lints, after_lints):
+    print(f"protected: {path_str} 已有的 [lints] 段被删除或修改")
+    sys.exit(1)
+
+is_new_member = bool(statuses & {"added", "renamed", "copied"}) or (
+    before_empty and not (statuses - {""})
+)
+
+if is_new_member:
+    if not is_workspace_lints_only(after_lints):
+        print(f"protected: {path_str} 的 [lints] 必须恰好为 workspace = true")
+        sys.exit(1)
+    sys.exit(0)
+
+if after_empty:
+    print(f"protected: {path_str} 的新文本为空，拒绝放行")
+    sys.exit(1)
+
+if not strict_equal(before_lints, after_lints) and not is_workspace_lints_only(after_lints):
+    print(f"protected: {path_str} 的 [lints] 必须恰好为 workspace = true")
+    sys.exit(1)
 PY
 }
 
@@ -152,25 +264,14 @@ done <"$changed"
 
 if [[ "$check_lints" -eq 1 ]]; then
   if [[ -n "$lints_file" ]]; then
-    while IFS='|' read -r path before after; do
+    while IFS='|' read -r path before after || [[ -n "${path:-}" ]]; do
       [[ -z "${path:-}" ]] && continue
       if [[ -z "${before:-}" || -z "${after:-}" || ! -f "$before" || ! -f "$after" ]]; then
         echo "protected: ${path} 缺少用于比较 [lints] 的文件内容，拒绝放行。" >&2
         hits=1
         continue
       fi
-      if ! extract_lints "$before" >"$tmp/before"; then
-        echo "protected: ${path} 的旧文本无法解析，拒绝放行。" >&2
-        hits=1
-        continue
-      fi
-      if ! extract_lints "$after" >"$tmp/after"; then
-        echo "protected: ${path} 的新文本无法解析，拒绝放行。" >&2
-        hits=1
-        continue
-      fi
-      if ! cmp -s "$tmp/before" "$tmp/after"; then
-        echo "protected: ${path} 的 lints、workspace.lints、patch 或 replace 发生了变化"
+      if ! check_cargo_toml "$path" "$before" "$after"; then
         hits=1
       fi
     done <"$lints_file"

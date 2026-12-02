@@ -290,6 +290,7 @@ jobs:
           bash scripts/test-pr-body.sh
           bash scripts/test-workflow-interface.sh
           bash scripts/test-non-unix.sh
+          bash scripts/test-protected-paths.sh
 
       - name: Check clippy and comments
         run: |
