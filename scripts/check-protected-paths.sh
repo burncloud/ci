@@ -102,8 +102,8 @@ def load_toml(file_arg, label):
         sys.exit(2)
 
 
-def is_removed_only(changed_file, target_path):
-    seen = False
+def statuses_for_path(changed_file, target_path):
+    statuses = set()
     for line in Path(changed_file).read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         if not line:
             continue
@@ -112,10 +112,8 @@ def is_removed_only(changed_file, target_path):
         else:
             status, entry_path = "", line
         if entry_path == target_path:
-            seen = True
-            if status != "removed":
-                return False
-    return seen
+            statuses.add(status)
+    return statuses
 
 
 def strict_equal(left, right):
@@ -130,6 +128,10 @@ def strict_equal(left, right):
             strict_equal(x, y) for x, y in zip(left, right)
         )
     return left == right
+
+
+def has_workspace(doc):
+    return isinstance(doc.get("workspace"), dict)
 
 
 def workspace_lints(doc):
@@ -148,10 +150,7 @@ def is_workspace_lints_only(lints):
     )
 
 
-before_doc, _ = load_toml(before_arg, "旧")
-after_doc, after_empty = load_toml(after_arg, "新")
-
-if path_str == "Cargo.toml":
+def check_root_like(before_doc, after_doc):
     if (
         not strict_equal(workspace_lints(before_doc), workspace_lints(after_doc))
         or not strict_equal(before_doc.get("patch"), after_doc.get("patch"))
@@ -160,9 +159,32 @@ if path_str == "Cargo.toml":
     ):
         print(f"protected: {path_str} 的 lints、workspace.lints、patch 或 replace 发生了变化")
         sys.exit(1)
+
+
+before_doc, before_empty = load_toml(before_arg, "旧")
+after_doc, after_empty = load_toml(after_arg, "新")
+statuses = statuses_for_path(changed_arg, path_str)
+is_removed_only = bool(statuses) and statuses == {"removed"}
+
+if before_empty and bool(statuses & {"modified", "changed"}):
+    print(f"protected: {path_str} 在修改状态下旧文本为空，拒绝放行")
+    sys.exit(1)
+
+if path_str == "Cargo.toml":
+    check_root_like(before_doc, after_doc)
+    if after_empty and not is_removed_only:
+        print(f"protected: {path_str} 的新文本为空，拒绝放行")
+        sys.exit(1)
     sys.exit(0)
 
-if after_empty and is_removed_only(changed_arg, path_str):
+if after_empty and is_removed_only:
+    sys.exit(0)
+
+if has_workspace(before_doc) or has_workspace(after_doc):
+    check_root_like(before_doc, after_doc)
+    if has_workspace(before_doc) != has_workspace(after_doc):
+        print(f"protected: {path_str} 新增或删除了 [workspace] 表")
+        sys.exit(1)
     sys.exit(0)
 
 if (
@@ -180,7 +202,21 @@ if before_lints is not None and not strict_equal(before_lints, after_lints):
     print(f"protected: {path_str} 已有的 [lints] 段被删除或修改")
     sys.exit(1)
 
-if not is_workspace_lints_only(after_lints):
+is_new_member = bool(statuses & {"added", "renamed", "copied"}) or (
+    before_empty and not (statuses - {""})
+)
+
+if is_new_member:
+    if not is_workspace_lints_only(after_lints):
+        print(f"protected: {path_str} 的 [lints] 必须恰好为 workspace = true")
+        sys.exit(1)
+    sys.exit(0)
+
+if after_empty:
+    print(f"protected: {path_str} 的新文本为空，拒绝放行")
+    sys.exit(1)
+
+if not strict_equal(before_lints, after_lints) and not is_workspace_lints_only(after_lints):
     print(f"protected: {path_str} 的 [lints] 必须恰好为 workspace = true")
     sys.exit(1)
 PY
