@@ -65,7 +65,7 @@ EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets
 
 Cursor app 可以创建 `v*`，也可以创建并移动 `latest`。它不能修改或删除已有的 `v*`，也不能删除 `latest`。`ci-tags` 和 `ci-tags-latest-delete` 没有任何 bypass，包括不能给 Integration 开 bypass。
 
-每次合并到 main 之后，先打新的 `vX.Y.Z`。这个标签创建后不能改、不能删。再把 `latest` 移到同一个提交。调用方仓库用 `@latest`。
+每次合并到 main 且该提交的 CI 全绿后，由仓库管理员或 Cursor GitHub App 把 `latest` 移到该提交，不再打新的 `vX.Y.Z`，也不再需要两步 PR。已有的历史 `vX.Y.Z` 标签仍保持不可改、不可删。调用方仓库和本仓库嵌套引用统一用 `@latest`。
 
 改规则集时，仓库里的期望 JSON 保持 `enforcement` 为 `disabled`。已有的规则集先改成 `disabled`，读回比对，再改成 `active` 并再比对一次。新建的规则集按 `disabled` 导入，读回比对，再改成 `active` 并再比对。不要把 `active` 写回仓库。
 
@@ -106,7 +106,7 @@ EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets
 
 不要把改成 `active` 的 JSON 提交回仓库。
 
-`ci-tags` 没有 bypass。规则集处于 `active` 时，谁都不能移动或删除 `v*` 标签。打错标签时，由组织 owner 临时关掉这份规则集，处理完立刻恢复。GitHub 会在组织审计日志里留下这次 ruleset 更新。已经被下游用来钉住的 `vX.Y.Z` 不要移动，应该发一个新的补丁版本。只有确认还没有人钉住这个标签时，才删除或在正确提交上重建。
+`ci-tags` 没有 bypass。规则集处于 `active` 时，谁都不能移动或删除 `v*` 标签。打错历史标签时，由组织 owner 临时关掉这份规则集，处理完立刻恢复。GitHub 会在组织审计日志里留下这次 ruleset 更新。已经被下游用来钉住的历史 `vX.Y.Z` 不要移动；后续发版不再新打 `vX.Y.Z`，而是把 `latest` 移到新的绿色 `main` 提交。只有确认还没有人钉住这个历史标签时，才删除或在正确提交上重建。
 
 组织 owner 先把 `ci-tags` 临时改成 `disabled`：
 
@@ -117,7 +117,7 @@ gh api "repos/burncloud/ci/rulesets/${id}" > /tmp/ci-tags.readback.json
 bash scripts/check-ruleset-readback.sh docs/rulesets/ci-tags.json /tmp/ci-tags.readback.json
 ```
 
-确认还没有下游钉住这个标签时，删掉它，或者删掉后在正确提交上重建。已经钉住的不要执行这两段，改发下一个补丁版本。
+确认还没有下游钉住这个历史标签时，删掉它，或者删掉后在正确提交上重建。已经钉住的不要执行这两段，直接把 `latest` 移到正确且 CI 全绿的 `main` 提交。
 
 ```bash
 gh api -X DELETE "repos/burncloud/ci/git/refs/tags/vX.Y.Z"
@@ -141,7 +141,7 @@ EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets
 
 调用方仓库里的 YAML 挡不住改检查。有人可以在 PR 里把 `protected-paths` 改空、换掉 `uses`，或写一个同名空 job 凑状态检查。只配 `required_status_checks` 也不够：不写 `integration_id` 时，普通 commit status 可以冒充通过。
 
-升级后用规则类型 `workflows`，要求 `burncloud/ci` 里某个 ref 上的 `.github/workflows/rust.yml` 必须通过。`repository_id` 是 `1469670652`。ref 只允许 `refs/tags/vX.Y.Z` 或 40 位 SHA。SHA 是 `[0-9a-fA-F]{40}`。禁止 `v1` 这类浮动标签，也禁止分支名。
+升级后用规则类型 `workflows`，要求 `burncloud/ci` 里某个 ref 上的 `.github/workflows/rust.yml` 必须通过。`repository_id` 是 `1469670652`。ref 用 `refs/tags/latest` 或 40 位 SHA（不再新打 `vX.Y.Z`，历史 `refs/tags/vX.Y.Z` 仍可识别）。SHA 是 `[0-9a-fA-F]{40}`。禁止 `v1` 这类浮动标签，也禁止分支名。
 
 这一节是升级之后的选项，现在不导入。
 
@@ -241,7 +241,7 @@ gh api "orgs/burncloud/rulesets/${ci_id}" > /tmp/burncloud-ci.readback.json
 EXPECTED_ENFORCEMENT=active bash scripts/check-ruleset-readback.sh docs/rulesets/burncloud-ci.json /tmp/burncloud-ci.readback.json
 ```
 
-把 [docs/rulesets/burncloud-main.json](rulesets/burncloud-main.json) 里的 `refs/tags/v0.0.0` 换成真实的 `vX.Y.Z` 或 40 位 SHA 再导入。禁止 `v1` 和分支名。
+把 [docs/rulesets/burncloud-main.json](rulesets/burncloud-main.json) 里的 `refs/tags/v0.0.0` 换成 `refs/tags/latest` 或 40 位 SHA 再导入（不再新打 `vX.Y.Z`）。禁止 `v1` 和分支名。
 
 [docs/rulesets/burncloud-main.json](rulesets/burncloud-main.json) 是默认分支的组织规则集。在外部 crate 仓库核对出 required workflow 的真实检查名之前，不把同名 `required_status_checks` 和 `workflows` 规则放在一起。名字若对不上，所有 PR 会一直等一个不会出现的检查。
 

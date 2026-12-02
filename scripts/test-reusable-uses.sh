@@ -26,7 +26,7 @@ expect_fail() {
 }
 
 bash "$check" "$root/.github/workflows"
-bash "$check" "$root/$fix/same-repo"
+bash "$check" "$root/$fix/latest"
 bash "$check" "$root/$fix/caller"
 echo "PASS reusable allow"
 
@@ -36,4 +36,5 @@ expect_fail dollar "$fix/dollar" "\$/.github/workflows/lint.yml"
 expect_fail list "$fix/flow-list" "./.github/workflows/protect.yml"
 expect_fail plain "$fix/flow-plain" "\$/.github/workflows/test.yml"
 expect_fail empty "$fix/flow-empty" "./.github/workflows/api.yml"
-expect_fail latest "$fix/latest" "必须钉 40 位小写 sha"
+expect_fail same-repo "$fix/same-repo" "必须使用 @latest"
+expect_fail third-party "$fix/third-party" "必须钉 40 位小写 sha"

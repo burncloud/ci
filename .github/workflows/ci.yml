@@ -279,9 +279,7 @@ jobs:
           bash scripts/test-semver-checks.sh
 
           bash scripts/check-reusable-uses.sh .github/workflows
-          bash scripts/check-nested-workflow-pin.sh
           bash scripts/test-reusable-uses.sh
-          bash scripts/test-nested-workflow-pin.sh
           bash scripts/test-rust-only.sh
           bash scripts/test-pr-size.sh
           python3 scripts/check-rustfmt-skip.py .
@@ -707,17 +705,19 @@ jobs:
   protect-self:
     uses: ./.github/workflows/protect.yml
 
-  release-ready:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
+  lint-self:
+    uses: ./.github/workflows/lint.yml
+    with:
+      working-directory: tests/fixture
 
-      - name: Check release pin
-        run: bash scripts/check-nested-workflow-pin.sh --release
+  supply-chain-self:
+    uses: ./.github/workflows/supply-chain.yml
+    with:
+      working-directory: tests/fixture
+
+  api-self:
+    uses: ./.github/workflows/api.yml
+    with:
+      working-directory: tests/fixture
+      semver-baseline: 9236264ec7b8a7b22c622fd0d0ad69c495b15348
 
