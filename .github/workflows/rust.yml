@@ -248,9 +248,53 @@ jobs:
           path: .burncloud-ci
           persist-credentials: false
 
+      - name: Fetch target branch and resolve PR base
+        id: base
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BASE_REF}" || "${BASE_REF}" == "null" ]]; then
+            echo "pr-size: 无法确定目标分支，拒绝放行。" >&2
+            exit 1
+          fi
+          if [[ -z "${HEAD_SHA}" || "${HEAD_SHA}" == "null" || "${HEAD_SHA}" == -* ]]; then
+            echo "pr-size: 无法确定 diff 的 head，拒绝放行。" >&2
+            exit 1
+          fi
+          if [[ "${BASE_REF}" == -* ]] || ! git check-ref-format "refs/heads/${BASE_REF}" >/dev/null 2>&1; then
+            echo "pr-size: 目标分支名无效 ${BASE_REF}，拒绝放行。" >&2
+            exit 1
+          fi
+          fetch_origin() {
+            GIT_TERMINAL_PROMPT=0 \
+            GIT_CONFIG_COUNT=2 \
+            GIT_CONFIG_KEY_0=credential.helper \
+            GIT_CONFIG_VALUE_0='' \
+            GIT_CONFIG_KEY_1=credential.helper \
+            GIT_CONFIG_VALUE_1='!gh auth git-credential' \
+              git fetch --no-tags origin "$@"
+          }
+          if ! fetch_origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"; then
+            echo "pr-size: 拉取目标分支 origin/${BASE_REF} 失败，拒绝放行。" >&2
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet "${HEAD_SHA}^{commit}" >/dev/null; then
+            if ! fetch_origin "$HEAD_SHA"; then
+              echo "pr-size: 拉取 head 提交 ${HEAD_SHA} 失败，拒绝放行。" >&2
+              exit 1
+            fi
+          fi
+          actual_base=$(bash .burncloud-ci/scripts/resolve-pr-base.sh "$BASE_REF" "$BASE_SHA" "$HEAD_SHA")
+          echo "pr-size: 冻结 base ${BASE_SHA:-<空>} / 实际 base ${actual_base}（目标分支 origin/${BASE_REF}）"
+          echo "sha=${actual_base}" >> "$GITHUB_OUTPUT"
+
       - name: Check PR size
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
@@ -261,9 +305,6 @@ jobs:
           if [[ -z "${HEAD_SHA}" || "${HEAD_SHA}" == "null" ]]; then
             echo "pr-size: 无法确定 diff 的 head，拒绝放行。" >&2
             exit 1
-          fi
-          if ! git cat-file -e "${BASE_SHA}^{commit}" || ! git cat-file -e "${HEAD_SHA}^{commit}"; then
-            git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
           fi
           bash .burncloud-ci/scripts/check-pr-size.sh "$BASE_SHA" "$HEAD_SHA"
 
