@@ -64,7 +64,7 @@ allowed() {
   local base=${path##*/}
   local parent=${path%/*}
   case "$base" in
-    LICENSE | LICENSE-MIT | LICENSE-APACHE | LICENSE.md | LICENSE.txt | *.rs | Cargo.toml | Cargo.lock | rust-toolchain | rust-toolchain.toml | *.toml | *.md | .gitignore)
+    LICENSE | LICENSE-MIT | LICENSE-APACHE | LICENSE.md | LICENSE.txt | *.rs | Cargo.toml | Cargo.lock | rust-toolchain | rust-toolchain.toml | *.toml | *.md | .gitignore | Dockerfile | .dockerignore)
       return 0
       ;;
   esac

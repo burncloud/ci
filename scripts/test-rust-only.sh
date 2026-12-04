@@ -86,6 +86,10 @@ track "$pure" .github/CODEOWNERS
 track "$pure" migrations/001_init.sql
 track "$pure" .gitignore
 track "$pure" crates/util/.gitignore
+track "$pure" Dockerfile
+track "$pure" crates/svc/Dockerfile
+track "$pure" .dockerignore
+track "$pure" crates/svc/.dockerignore
 track "$pure" LICENSE
 track "$pure" LICENSE-APACHE
 track "$pure" LICENSE-MIT
@@ -377,3 +381,37 @@ if grep -F -x -e 'rust-only: migrations/0001.sql' >/dev/null <<<"$out"; then
   exit 1
 fi
 echo "PASS migrations-script"
+
+docker_variants=$(new_repo)
+track "$docker_variants" src/lib.rs
+track "$docker_variants" Dockerfile
+track "$docker_variants" .dockerignore
+track "$docker_variants" crates/svc/Dockerfile
+track "$docker_variants" crates/svc/.dockerignore
+track "$docker_variants" dockerfile
+track "$docker_variants" Dockerfile.bak
+track "$docker_variants" .dockerignore.save
+track "$docker_variants" docker-compose.yml
+track "$docker_variants" compose.yaml
+status=0
+out=$(bash "$check" "$docker_variants" 2>&1) || status=$?
+if [[ "$status" -eq 0 ]]; then
+  echo "FAIL docker-variants: 应当失败" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+for bad in dockerfile Dockerfile.bak .dockerignore.save docker-compose.yml compose.yaml; do
+  if ! grep -F -x -e "rust-only: ${bad}" >/dev/null <<<"$out"; then
+    echo "FAIL docker-variants: 输出没有 ${bad}" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+done
+for kept in src/lib.rs Dockerfile .dockerignore crates/svc/Dockerfile crates/svc/.dockerignore; do
+  if grep -F -x -e "rust-only: ${kept}" >/dev/null <<<"$out"; then
+    echo "FAIL docker-variants: ${kept} 不应报出" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+done
+echo "PASS docker-variants"
