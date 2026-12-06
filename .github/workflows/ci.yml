@@ -290,6 +290,7 @@ jobs:
           bash scripts/test-workflow-interface.sh
           bash scripts/test-non-unix.sh
           bash scripts/test-protected-paths.sh
+          bash scripts/test-mutants.sh
 
       - name: Check clippy and comments
         run: |
@@ -721,4 +722,58 @@ jobs:
     with:
       working-directory: tests/fixture
       semver-baseline: 9236264ec7b8a7b22c622fd0d0ad69c495b15348
+
+  mutants-shards-self:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Resolve toolchain
+        id: resolve
+        env:
+          WORKING_DIRECTORY: tests/fixture
+        run: bash scripts/resolve-toolchain.sh
+      - name: Install toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15，v1 标签会移动
+        with:
+          toolchain: ${{ steps.resolve.outputs.toolchain }}
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          workspaces: tests/fixture
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+      - name: Verify 4-shard round-robin completeness and execution
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          (cd tests/fixture && cargo mutants --list) > "${tmp}/full.txt"
+          full_count=$(wc -l < "${tmp}/full.txt")
+          if [[ "$full_count" -eq 0 ]]; then
+            echo "mutants-shards-self: tests/fixture 预期至少有 1 个突变。" >&2
+            exit 1
+          fi
+          : > "${tmp}/sharded.txt"
+          for shard in 0 1 2 3; do
+            (cd tests/fixture && cargo mutants --list --sharding round-robin --shard "${shard}/4") >> "${tmp}/sharded.txt"
+          done
+          LC_ALL=C sort "${tmp}/full.txt" > "${tmp}/full.sorted"
+          LC_ALL=C sort "${tmp}/sharded.txt" > "${tmp}/sharded.sorted"
+          if ! diff -u "${tmp}/full.sorted" "${tmp}/sharded.sorted"; then
+            echo "mutants-shards-self: 4 分片并集与全量突变集合不一致。" >&2
+            exit 1
+          fi
+          echo "mutants-shards-self: 全量 ${full_count} 个突变与 4 分片 round-robin 并集完全一致。"
+          for shard in 0 1 2 3; do
+            EVENT_NAME=push BASE_SHA="" POSTGRES=false SHARD="$shard" SHARD_COUNT=4 \
+              bash scripts/run-mutants.sh tests/fixture
+          done
 

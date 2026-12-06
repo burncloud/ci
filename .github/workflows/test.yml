@@ -540,9 +540,14 @@ jobs:
             cargo +nightly-2026-11-20 fuzz run "$target" --target "$host" -- -max_total_time=15
           done < "${RUNNER_TEMP}/fuzz-targets"
 
-  mutants:
+  mutants-shard:
+    if: inputs.run-mutants == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0]' || '[0, 1, 2, 3]') }}
     services:
       postgres:
         image: ${{ inputs.postgres && 'postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8' || '' }}
@@ -554,27 +559,12 @@ jobs:
           - 5432:5432
         options: ${{ inputs.postgres && '--health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5' || '' }}
     steps:
-      - name: Gate
-        id: gate
-        env:
-          RUN: ${{ inputs.run-mutants }}
-        run: |
-          set -euo pipefail
-          if [[ "$RUN" == "true" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "cargo-mutants: 输入 run-mutants=false，跳过。"
-          fi
-
       - name: Checkout caller
-        if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Checkout workflow scripts
-        if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ job.workflow_repository }}
@@ -582,26 +572,22 @@ jobs:
           path: .burncloud-ci
           persist-credentials: false
       - name: Resolve toolchain
-        if: steps.gate.outputs.run == 'true'
         id: resolve
         env:
           TOOLCHAIN: ${{ inputs.toolchain }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .burncloud-ci/scripts/resolve-toolchain.sh
       - name: Install toolchain
-        if: steps.gate.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15，v1 标签会移动
         with:
           toolchain: ${{ steps.resolve.outputs.toolchain }}
       - name: Cache cargo
-        if: steps.gate.outputs.run == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 0 }}
           workspaces: ${{ inputs.working-directory }}
 
       - name: Require package
-        if: steps.gate.outputs.run == 'true'
         working-directory: ${{ inputs.working-directory }}
         run: |
           set -euo pipefail
@@ -611,30 +597,40 @@ jobs:
           fi
 
       - name: Install cargo-mutants
-        if: steps.gate.outputs.run == 'true'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-mutants@27.1.0
           fallback: none
 
       - name: cargo mutants
-        if: steps.gate.outputs.run == 'true'
-        working-directory: ${{ inputs.working-directory }}
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           POSTGRES: ${{ inputs.postgres }}
           DATABASE_URL: ${{ inputs.postgres && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ github.event_name == 'pull_request' && '1' || '4' }}
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: bash .burncloud-ci/scripts/run-mutants.sh "$WORKING_DIRECTORY"
+
+  mutants:
+    needs: mutants-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify mutants shards
+        env:
+          RUN: ${{ inputs.run-mutants }}
+          SHARD_RESULT: ${{ needs.mutants-shard.result }}
         run: |
           set -euo pipefail
-          if [[ "$POSTGRES" != "true" ]]; then
-            unset DATABASE_URL
+          if [[ "$RUN" != "true" ]]; then
+            echo "cargo-mutants: 输入 run-mutants=false，跳过。"
+            exit 0
           fi
-          if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" && "$BASE_SHA" != "null" ]]; then
-            git diff --relative "$BASE_SHA" -- . > "${RUNNER_TEMP}/pr.diff"
-            echo "cargo-mutants: pull request，使用 --in-diff。"
-            cargo mutants --timeout 120 --in-diff "${RUNNER_TEMP}/pr.diff"
-          else
-            echo "cargo-mutants: 非 pull request，检查全部突变。"
-            cargo mutants --timeout 120
+          if [[ "$SHARD_RESULT" != "success" ]]; then
+            echo "cargo-mutants: mutants-shard 未全部成功（result=${SHARD_RESULT}）。" >&2
+            exit 1
           fi
+          echo "cargo-mutants: 全部 mutants 分片均已通过。"
