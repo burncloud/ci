@@ -90,6 +90,15 @@ track "$pure" Dockerfile
 track "$pure" crates/svc/Dockerfile
 track "$pure" .dockerignore
 track "$pure" crates/svc/.dockerignore
+track "$pure" compose.yaml
+track "$pure" compose.yml
+track "$pure" docker-compose.yml
+track "$pure" docker-compose.yaml
+track "$pure" .env.example
+track "$pure" docker/admin.sha256.example
+track "$pure" docker/sub/config.example
+track "$pure" docker/init-identity.sql
+track "$pure" docker/sub/init.sql
 track "$pure" LICENSE
 track "$pure" LICENSE-APACHE
 track "$pure" LICENSE-MIT
@@ -391,8 +400,6 @@ track "$docker_variants" crates/svc/.dockerignore
 track "$docker_variants" dockerfile
 track "$docker_variants" Dockerfile.bak
 track "$docker_variants" .dockerignore.save
-track "$docker_variants" docker-compose.yml
-track "$docker_variants" compose.yaml
 status=0
 out=$(bash "$check" "$docker_variants" 2>&1) || status=$?
 if [[ "$status" -eq 0 ]]; then
@@ -400,7 +407,7 @@ if [[ "$status" -eq 0 ]]; then
   printf '%s\n' "$out" >&2
   exit 1
 fi
-for bad in dockerfile Dockerfile.bak .dockerignore.save docker-compose.yml compose.yaml; do
+for bad in dockerfile Dockerfile.bak .dockerignore.save; do
   if ! grep -F -x -e "rust-only: ${bad}" >/dev/null <<<"$out"; then
     echo "FAIL docker-variants: 输出没有 ${bad}" >&2
     printf '%s\n' "$out" >&2
@@ -415,3 +422,106 @@ for kept in src/lib.rs Dockerfile .dockerignore crates/svc/Dockerfile crates/svc
   fi
 done
 echo "PASS docker-variants"
+
+deploy_ok=$(new_repo)
+track "$deploy_ok" src/lib.rs
+track "$deploy_ok" Dockerfile
+track "$deploy_ok" .dockerignore
+track "$deploy_ok" compose.yaml
+track "$deploy_ok" compose.yml
+track "$deploy_ok" docker-compose.yml
+track "$deploy_ok" docker-compose.yaml
+track "$deploy_ok" .env.example
+track "$deploy_ok" docker/admin.sha256.example
+track "$deploy_ok" docker/sub/config.example
+track "$deploy_ok" docker/config.example.toml
+track "$deploy_ok" docker/init-identity.sql
+track "$deploy_ok" docker/sub/init.sql
+track "$deploy_ok" migrations/001_init.sql
+expect_ok deploy-files "$deploy_ok"
+
+deploy_outside=$(new_repo)
+track "$deploy_outside" src/lib.rs
+track "$deploy_outside" compose.yaml
+track "$deploy_outside" compose.yml
+track "$deploy_outside" docker-compose.yml
+track "$deploy_outside" docker-compose.yaml
+track "$deploy_outside" .env.example
+track "$deploy_outside" docker/admin.sha256.example
+track "$deploy_outside" docker/init-identity.sql
+track "$deploy_outside" sub/compose.yaml
+track "$deploy_outside" docker/compose.yaml
+track "$deploy_outside" crates/svc/docker-compose.yml
+track "$deploy_outside" config.yaml
+track "$deploy_outside" deploy/app.yml
+track "$deploy_outside" compose.override.yaml
+track "$deploy_outside" docker/values.yaml
+track "$deploy_outside" .env
+track "$deploy_outside" .env.local
+track "$deploy_outside" sub/.env.example
+track "$deploy_outside" docker/.env
+track "$deploy_outside" foo.example
+track "$deploy_outside" config/app.example
+track "$deploy_outside" docker/admin.sha256
+track "$deploy_outside" docker/init.sh
+track "$deploy_outside" crates/svc/docker/admin.sha256.example
+track "$deploy_outside" scripts/init.sql
+track "$deploy_outside" docker-extra/init.sql
+track "$deploy_outside" crates/svc/docker/init.sql
+track "$deploy_outside" COMPOSE.YAML
+track "$deploy_outside" docker/init.SQL
+track "$deploy_outside" docker/admin.sha256.example.bak
+track "$deploy_outside" Makefile
+status=0
+out=$(bash "$check" "$deploy_outside" 2>&1) || status=$?
+if [[ "$status" -eq 0 ]]; then
+  echo "FAIL deploy-outside: 应当失败" >&2
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+for bad in \
+  sub/compose.yaml \
+  docker/compose.yaml \
+  crates/svc/docker-compose.yml \
+  config.yaml \
+  deploy/app.yml \
+  compose.override.yaml \
+  docker/values.yaml \
+  .env \
+  .env.local \
+  sub/.env.example \
+  docker/.env \
+  foo.example \
+  config/app.example \
+  docker/admin.sha256 \
+  docker/init.sh \
+  crates/svc/docker/admin.sha256.example \
+  scripts/init.sql \
+  docker-extra/init.sql \
+  crates/svc/docker/init.sql \
+  COMPOSE.YAML \
+  docker/init.SQL \
+  docker/admin.sha256.example.bak \
+  Makefile; do
+  if ! grep -F -x -e "rust-only: ${bad}" >/dev/null <<<"$out"; then
+    echo "FAIL deploy-outside: 输出没有 ${bad}" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+done
+for kept in \
+  src/lib.rs \
+  compose.yaml \
+  compose.yml \
+  docker-compose.yml \
+  docker-compose.yaml \
+  .env.example \
+  docker/admin.sha256.example \
+  docker/init-identity.sql; do
+  if grep -F -x -e "rust-only: ${kept}" >/dev/null <<<"$out"; then
+    echo "FAIL deploy-outside: ${kept} 不应报出" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+done
+echo "PASS deploy-outside"

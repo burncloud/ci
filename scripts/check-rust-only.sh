@@ -72,7 +72,7 @@ allowed() {
     return 0
   fi
   case "$path" in
-    .github/CODEOWNERS)
+    .github/CODEOWNERS | compose.yaml | compose.yml | docker-compose.yml | docker-compose.yaml | .env.example)
       return 0
       ;;
     .github/*)
@@ -83,6 +83,11 @@ allowed() {
     supply-chain/*)
       case "$base" in
         *.lock) return 0 ;;
+      esac
+      ;;
+    docker/*)
+      case "$base" in
+        *.example | *.sql) return 0 ;;
       esac
       ;;
   esac
