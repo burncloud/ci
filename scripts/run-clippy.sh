@@ -29,6 +29,7 @@ from pathlib import Path
 
 meta = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 members = set(meta["workspace_members"])
+lib_kinds = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
 nontest = []
 seen_bench = []
 has_lib = False
@@ -45,7 +46,7 @@ for package in meta["packages"]:
         kinds = target["kind"]
         if "custom-build" in kinds:
             continue
-        if "lib" in kinds:
+        if lib_kinds.intersection(kinds):
             has_lib = True
         if "bin" in kinds:
             has_bin = True
@@ -55,8 +56,6 @@ for package in meta["packages"]:
             seen_bench.append(target["name"])
         if "test" in kinds or target.get("test") is True:
             has_test = True
-if has_lib:
-    nontest.append("--lib")
 if has_bin:
     nontest.append("--bins")
 if has_example:
@@ -64,17 +63,24 @@ if has_example:
 for name in seen_bench:
     nontest.append("--bench")
     nontest.append(name)
-lines = ["nontest", *nontest, "test"]
+lines = ["lib"]
+if has_lib:
+    lines.append("--lib")
+lines.extend(["nontest", *nontest, "test"])
 if has_test:
     lines.append("--tests")
 Path(sys.argv[2]).write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 
 mode=""
+lib_args=()
 nontest_args=()
 test_args=()
 while IFS= read -r line || [[ -n "$line" ]]; do
   case "$line" in
+    lib)
+      mode="lib"
+      ;;
     nontest)
       mode="nontest"
       ;;
@@ -84,7 +90,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     "")
       ;;
     *)
-      if [[ "$mode" == "nontest" ]]; then
+      if [[ "$mode" == "lib" ]]; then
+        lib_args+=("$line")
+      elif [[ "$mode" == "nontest" ]]; then
         nontest_args+=("$line")
       elif [[ "$mode" == "test" ]]; then
         test_args+=("$line")
@@ -96,7 +104,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   esac
 done <"$tmp/plan"
 
-if [[ ${#nontest_args[@]} -eq 0 && ${#test_args[@]} -eq 0 ]]; then
+if [[ ${#lib_args[@]} -eq 0 && ${#nontest_args[@]} -eq 0 && ${#test_args[@]} -eq 0 ]]; then
   echo "clippy: 没有可检查的 target。" >&2
   exit 1
 fi
@@ -113,6 +121,10 @@ strict=(
   -D clippy::allow_attributes_without_reason
   -D unused_must_use
   -D dead_code
+)
+lib_strict=(
+  "${strict[@]}"
+  -D missing_docs
 )
 relaxed=(
   -D warnings
@@ -134,6 +146,10 @@ target_args=()
 if [[ -n "$target" ]]; then
   echo "clippy: target ${target}"
   target_args+=(--target "$target")
+fi
+if [[ ${#lib_args[@]} -gt 0 ]]; then
+  echo "clippy: 库 ${lib_args[*]}"
+  cargo clippy --locked --workspace --all-features "${target_args[@]}" "${lib_args[@]}" -- "${lib_strict[@]}"
 fi
 if [[ ${#nontest_args[@]} -gt 0 ]]; then
   echo "clippy: 非测试 ${nontest_args[*]}"

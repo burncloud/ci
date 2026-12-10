@@ -100,7 +100,7 @@ Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`
 | job | 做什么 |
 | --- | --- |
 | `fmt` | `cargo fmt --all --check` |
-| `clippy` | 按 `cargo metadata` 把非测试目标和 `--tests` 分开跑 `cargo clippy --locked --workspace --all-features`。两边都是 `-D warnings -W clippy::pedantic`。非测试额外拒绝 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`、通配枚举臂，以及没有 `reason` 的 `#[allow]`。见下文。 |
+| `clippy` | 按 `cargo metadata` 把库目标（`--lib`）、其余非测试目标和 `--tests` 分开跑 `cargo clippy --locked --workspace --all-features`。两边都是 `-D warnings -W clippy::pedantic`。非测试额外拒绝 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`、通配枚举臂，以及没有 `reason` 的 `#[allow]`；库目标额外开启 `-D missing_docs`。见下文。 |
 | `exhaustive` | 只对基线中不存在的新增库包跑 clippy，拒绝未标 `#[non_exhaustive]` 的公开 enum 和 struct。见下文。 |
 | `comments` | 扫描调用方仓库全部 `*.rs`，拒绝叙述性注释和 `#[rustfmt::skip]`。见下文。 |
 | `unsafe` | 读每个 crate 的 `Cargo.toml`。必须有 `[lints.rust] unsafe_code = "forbid"`（或继承 workspace 的同名设置），由编译器在 `cargo clippy` / `cargo test` 时强制。需要 unsafe 的包把包名写进受保护的 `unsafe-crates.txt`。不再扫描源码文本。 |
@@ -109,9 +109,9 @@ Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`
 
 审查里被拒绝、反复出现的问题，就把它变成一条 lint 或检查，而不是靠人记住。上面的 clippy 分组和 `comments` 就是按这个原则收进来的。
 
-`lint / clippy` 不打开 `missing_docs`。目标只选 `cargo metadata` 里真实存在的 kind：工作区里没有任何库时不能加 `--lib`，否则 cargo 会直接失败。没有的二进制、example、bench 同样不加。
+`lint / clippy` 对库目标（`--lib`）开启 `-D missing_docs`，覆盖公开项、公开结构体字段、公开枚举变体及结构变体字段；二进制、example、bench 与测试 target 不受 `missing_docs` 影响。目标只选 `cargo metadata` 里真实存在的 kind：工作区里没有任何库时不能加 `--lib`，否则 cargo 会直接失败。没有的二进制、example、bench 同样不加。
 
-非测试那一次：有库加 `--lib`，有二进制加 `--bins`，有 example 加 `--examples`，每个 `[[bench]]` 加 `--bench <name>`。不用 `--benches`。那个开关会把库和二进制再按测试套件编一遍，`#[cfg(test)]` 里的代码会被算进非测试检查。这一次在原有 `-D warnings -W clippy::pedantic` 之上拒绝 `clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::todo`、`clippy::unimplemented`、`clippy::wildcard_enum_match_arm`、`clippy::allow_attributes_without_reason`，以及 `unused_must_use`、`dead_code`。
+库目标（有库时单独跑 `--lib`）与其余非测试目标（有二进制加 `--bins`，有 example 加 `--examples`，每个 `[[bench]]` 加 `--bench <name>`，不用 `--benches`，避免把 `#[cfg(test)]` 编进非测试检查）在原有 `-D warnings -W clippy::pedantic` 之上拒绝 `clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::todo`、`clippy::unimplemented`、`clippy::wildcard_enum_match_arm`、`clippy::allow_attributes_without_reason`，以及 `unused_must_use`、`dead_code`；其中 `--lib` 额外拒绝 `missing_docs`。
 
 测试那一次只在存在 `test = true` 的目标或 `tests/` 集成测试时跑 `--tests`。上面七个 clippy 限制类 lint 用 `-A` 放行，所以测试里可以写 `unwrap`、`expect`、`panic!`、`todo!`、`unimplemented!`、通配枚举臂，以及不写 `reason` 的 `#[allow]`。`unused_must_use` 和 `dead_code` 仍然拒绝。`-D warnings -W clippy::pedantic` 保持不变。
 
@@ -244,7 +244,7 @@ jobs:
 cargo check --locked --workspace --all-features --all-targets --target x86_64-pc-windows-gnu
 ```
 
-clippy 不把 `--all-targets` 和 lint 写在同一条命令里。一条命令只能带一组 lint，测试里放行的 `unwrap`、`expect`、`panic!` 会误伤调用方。参数仍是 [`scripts/run-clippy.sh`](scripts/run-clippy.sh) 里现有的两组，不另写。两次都加上同一个 `--target`。非测试有库才加 `--lib`，有二进制才加 `--bins`，有 example 才加 `--examples`，每个 bench 加 `--bench <name>`，用严格那一组。存在测试目标时再跑 `--tests`，用放宽那一组。`--tests` 包含集成测试。两次合起来等于 `--all-targets`。
+clippy 不把 `--all-targets` 和 lint 写在同一条命令里。一条命令只能带一组 lint，测试里放行的 `unwrap`、`expect`、`panic!` 会误伤调用方。参数仍是 [`scripts/run-clippy.sh`](scripts/run-clippy.sh) 里现有的分组，不另写。各次都加上同一个 `--target`。有库时单独跑 `--lib`（严格组加 `-D missing_docs`），有二进制/example/bench 时跑其余非测试目标（严格组），存在测试目标时再跑 `--tests`（放宽组，`--tests` 包含集成测试）。合起来等于 `--all-targets`。
 
 不跳过。`targets` 为空也跑。工作目录没有 `Cargo.toml` 则失败，不当成跳过。job 的 `needs` 是 `resolve`，条件和 `lint`、`test` 相同：resolve 成功或被跳过才跑。
 
