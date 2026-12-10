@@ -122,7 +122,7 @@ Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`
 `lint / comments` 跑 [`scripts/check-comments.py`](scripts/check-comments.py)，扫调用方仓库全部 `*.rs`。`target/`、`vendor/`、`.burncloud-ci/`、`mutants.out` 只在仓库根跳过，嵌套的同名目录仍会扫描。只允许这四类：
 
 - 文件最前面的许可证行：`// SPDX-License-Identifier: ...` 和 `// Copyright ...`。
-- 紧挨真正公开 API 的 `///`，以及等价的 `#[doc = "..."]` 和 `#[cfg_attr(..., doc = "...")]`。中间只能是属性或其他文档，不能空一行。`pub(crate)`、`pub(super)`、`pub(in ...)` 不算公开 API。私有 `mod` 里的 `pub` 项也不算。`pub enum` 的直接变体及其结构变体字段、`pub trait` 的直接成员 `fn`、`type`、`const`（`fn` 前面可以有 `unsafe` 和 `async`）按语法不能写 `pub`（rustc E0449），这些成员允许紧挨的文档。私有 enum、`pub(crate)` enum、私有结构体字段、私有 trait、`pub(crate)` trait、impl 块里的方法，以及表达式块/函数体里的文档，仍然拒绝。
+- 紧挨真正公开 API 的 `///`，以及等价的 `#[doc = "..."]` 和 `#[cfg_attr(..., doc = "...")]`。中间只能是属性或其他文档，不能空一行。`pub(crate)`、`pub(super)`、`pub(in ...)` 不算公开 API。私有 `mod` 里的 `pub` 项默认不算，但被同 crate 的 `pub use` 重新导出的私有模块公开项允许紧挨文档。`pub enum` 的直接变体及其结构变体字段、`pub trait` 的直接成员 `fn`、`type`、`const`（`fn` 前面可以有 `unsafe` 和 `async`）按语法不能写 `pub`（rustc E0449），这些成员允许紧挨的文档；`macro_rules!` 展开体里公开枚举的重复 `$(...)*` / `$(...)+` 中生成的变体及其后紧接的显式变体，也允许紧挨文档。私有 enum、`pub(crate)` enum、私有结构体字段、私有 trait、`pub(crate)` trait、impl 块里的方法，以及表达式块/函数体里的文档，仍然拒绝。
 - 文件或 `mod` 正文开头、任何条目前的 `//!`，以及等价的 `#![doc = "..."]`。`#![...]` 可以写在这些文档前面。
 - 外部约束。注释文本固定为 `// EXTERNAL: https://...`，可以单独成行，也可以写在代码行末尾。`https://` 后面不能有空格。
 

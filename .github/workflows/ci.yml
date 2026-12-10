@@ -462,6 +462,52 @@ jobs:
                   },
               }
           }
+
+          mod paths {
+              /// Re-exported route constant.
+              pub const OPEN_ACCOUNT: &str = "/accounts";
+              #[doc = "Re-exported via doc attribute."]
+              pub const CREDIT: &str = "/credits";
+          }
+          pub use paths::CREDIT;
+          pub use paths::OPEN_ACCOUNT;
+
+          mod glob_paths {
+              /// Re-exported via glob.
+              pub const LIST: &str = "/list";
+              /// Re-exported struct via glob.
+              pub struct Item {
+                  /// Re-exported struct field.
+                  pub id: u32,
+              }
+          }
+          pub use glob_paths::*;
+
+          macro_rules! error_codes {
+              ($($name:ident => $msg:literal;)*) => {
+                  /// Macro-generated public enum.
+                  pub enum ErrorCode {
+                      $(#[doc = $msg] $name,)*
+                      /// Explicit variant after repetition.
+                      AccountUnavailable,
+                      /// Subsequent explicit variant.
+                      Storage,
+                  }
+              };
+          }
+          error_codes! {
+              ZeroAmount => "zero amount";
+          }
+
+          macro_rules! outcome_enum {
+              ($enum_name:ident, $($var:ident),+ $(,)?) => {
+                  /// Macro-generated outcome enum.
+                  pub enum $enum_name {
+                      $(#[doc = stringify!($var)] $var,)+
+                  }
+              };
+          }
+          outcome_enum!(OpenedOutcome, Created, AlreadyOpen);
           EOF
           python3 "$root/scripts/check-comments.py" "$pass_comments"
           python3 "$root/scripts/check-comments.py" "$root"
@@ -520,6 +566,20 @@ jobs:
           fail_comments pub-in 'lib.rs:1:' $'/// hidden\npub(in crate::hidden) fn f() -> i32 { 1 }\n'
           fail_comments private-mod 'lib.rs:2:' $'mod hidden {\n    /// secret\n    pub fn f() -> i32 { 1 }\n}\n'
           fail_comments doc-attr-private-mod 'lib.rs:2:' $'mod hidden {\n    #[doc = "secret"]\n    pub fn f() -> i32 { 1 }\n}\n'
+          fail_comments private-mod-unexported-sibling 'lib.rs:4:' $'mod paths {\n    /// exported\n    pub const A: i32 = 1;\n    /// secret\n    pub const B: i32 = 2;\n}\npub use paths::A;\n'
+          fail_comments private-mod-nonpub-use 'lib.rs:2:' $'mod paths {\n    /// secret\n    pub const A: i32 = 1;\n}\nuse paths::A;\n'
+          fail_comments private-mod-pub-crate-use 'lib.rs:2:' $'mod paths {\n    /// secret\n    pub const A: i32 = 1;\n}\npub(crate) use paths::A;\n'
+          fail_comments private-mod-pub-crate-item-glob 'lib.rs:2:' $'mod paths {\n    /// secret\n    pub(crate) const A: i32 = 1;\n}\npub use paths::*;\n'
+          fail_comments private-mod-nested-dead-reexport 'lib.rs:3:' $'mod outer {\n    mod inner {\n        /// secret\n        pub const A: i32 = 1;\n    }\n    pub use inner::A;\n}\n'
+          fail_comments macro-private-enum-rep 'lib.rs:4:' $'macro_rules! m {\n    ($($v:ident),*) => {\n        enum E {\n            $(/// hidden\n            $v,)*\n        }\n    };\n}\n'
+          fail_comments macro-pub-crate-enum-rep 'lib.rs:4:' $'macro_rules! m {\n    ($($v:ident),*) => {\n        pub(crate) enum E {\n            $(/// hidden\n            $v,)*\n        }\n    };\n}\n'
+          fail_comments macro-fn-call-parens 'lib.rs:4:' $'macro_rules! m {\n    ($($x:ident),*) => {\n        pub fn f() {\n            call($(/// hidden\n            $x),*);\n        }\n    };\n}\n'
+          fail_comments fn-call-parens 'lib.rs:3:' $'pub fn f() {\n    call(\n        /// hidden\n        1\n    );\n}\n'
+          fail_comments macro-enum-discriminant-rep 'lib.rs:4:' $'macro_rules! m {\n    ($($x:ident),*) => {\n        pub enum E {\n            A = $(/// hidden\n            $x)*,\n        }\n    };\n}\n'
+          fail_comments macro-enum-discriminant-parens 'lib.rs:6:' $'macro_rules! m {\n    ($($v:ident),*) => {\n        pub enum E {\n            $($v,)*\n            A = (\n                /// hidden\n                1\n            ),\n        }\n    };\n}\n'
+          fail_comments macro-enum-tuple-parens 'lib.rs:5:' $'macro_rules! m {\n    ($($v:ident),*) => {\n        pub enum E {\n            $($v(\n                /// hidden\n                i32\n            ),)*\n        }\n    };\n}\n'
+          fail_comments macro-enum-after-rep-trailing 'lib.rs:5:' $'macro_rules! m {\n    ($($v:ident),*) => {\n        pub enum E {\n            $($v,)*\n            /// stray\n        }\n    };\n}\n'
+          fail_comments macro-pattern-rep 'lib.rs:2:' $'macro_rules! m {\n    ($(/// hidden\n    $v:ident),*) => {};\n}\n'
           fail_comments private-trait 'lib.rs:2:' $'trait Foo {\n    /// hidden\n    fn f(&self);\n}\n'
           fail_comments unsafe-private-trait 'lib.rs:2:' $'unsafe trait Foo {\n    /// hidden\n    fn f(&self);\n}\n'
           fail_comments pub-crate-trait 'lib.rs:2:' $'pub(crate) trait Foo {\n    /// hidden\n    fn f(&self);\n}\n'
