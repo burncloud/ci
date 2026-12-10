@@ -10,6 +10,15 @@ LICENSE_RE = re.compile(
 )
 EXTERNAL_RE = re.compile(r"^// EXTERNAL: https://\S+$")
 COMMENT_KINDS = {"line", "block", "outer_doc", "inner_doc"}
+RUST_KEYWORDS = {
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn",
+    "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
+    "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
+    "self", "Self", "static", "struct", "super", "trait", "true", "type",
+    "unsafe", "use", "where", "while",
+    "abstract", "become", "box", "do", "final", "gen", "macro", "override",
+    "priv", "try", "typeof", "unsized", "virtual", "yield",
+}
 
 
 class Token:
@@ -270,7 +279,15 @@ class FileChecker:
         self.tokens = tokens
         self.errors = []
         self.frames = [
-            {"kind": "file", "preamble": True, "exportable": True, "pub_trait": False}
+            {
+                "kind": "file",
+                "preamble": True,
+                "exportable": True,
+                "pub_trait": False,
+                "pub_enum": False,
+                "pub_enum_variant": False,
+                "paren_depth": 0,
+            }
         ]
 
     def error(self, line, message):
@@ -415,20 +432,61 @@ class FileChecker:
             and self.tokens[third].text == "fn"
         )
 
-    def docs_are_public(self, index, prev_end):
+    def is_member_ident(self, token):
+        return token.kind == "ident" and token.text not in RUST_KEYWORDS
+
+    def prev_before_attrs(self, index):
+        cursor = self.prev_solid(index)
+        while cursor >= 0 and self.tokens[cursor].kind == "punct" and self.tokens[cursor].text == "]":
+            depth = 0
+            scan = cursor
+            while scan >= 0:
+                tok = self.tokens[scan]
+                if tok.kind == "punct" and tok.text == "]":
+                    depth += 1
+                elif tok.kind == "punct" and tok.text == "[":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                scan -= 1
+            if scan < 0:
+                break
+            before = self.prev_solid(scan)
+            if before >= 0 and self.tokens[before].kind == "punct" and self.tokens[before].text == "#":
+                cursor = self.prev_solid(before)
+                continue
+            if before >= 0 and self.tokens[before].kind == "punct" and self.tokens[before].text == "!":
+                hash_idx = self.prev_solid(before)
+                if hash_idx >= 0 and self.tokens[hash_idx].kind == "punct" and self.tokens[hash_idx].text == "#":
+                    cursor = self.prev_solid(hash_idx)
+                    continue
+            break
+        return cursor
+
+    def starts_brace_entry(self, index):
+        prev = self.prev_before_attrs(index)
+        return prev >= 0 and self.tokens[prev].kind == "punct" and self.tokens[prev].text in {"{", ","}
+
+    def docs_are_public(self, doc_start, index, prev_end):
         if index >= len(self.tokens):
             return False
         token = self.tokens[index]
         if token.start > prev_end + 1:
             return False
-        if not self.frames[-1]["exportable"]:
+        frame = self.frames[-1]
+        if not frame["exportable"]:
             return False
         if token.kind == "ident" and token.text == "pub":
             nxt = self.next_solid(index)
             return nxt >= len(self.tokens) or self.tokens[nxt].text != "("
-        return self.frames[-1]["pub_trait"] and self.is_trait_member(index)
+        if frame["pub_trait"]:
+            return self.is_trait_member(index)
+        if (frame["pub_enum"] or frame["pub_enum_variant"]) and frame["paren_depth"] == 0:
+            return self.is_member_ident(token) and self.starts_brace_entry(doc_start)
+        return False
 
     def take_docs(self, index):
+        doc_start = index
         pieces = []
         prev_end = None
         while index < len(self.tokens):
@@ -447,7 +505,7 @@ class FileChecker:
                     pieces.append(start_line)
                 continue
             break
-        if pieces and prev_end is not None and not self.docs_are_public(index, prev_end):
+        if pieces and prev_end is not None and not self.docs_are_public(doc_start, index, prev_end):
             for line in pieces:
                 self.error(line, "文档注释必须紧挨公开 API")
         return index
@@ -491,12 +549,37 @@ class FileChecker:
                 frame["preamble"] = False
                 index, _end_line, _is_doc = self.consume_attr(index, True)
                 continue
+            if token.text in {"(", "["}:
+                frame["paren_depth"] += 1
+                frame["preamble"] = False
+                index += 1
+                continue
+            if token.text in {")", "]"}:
+                frame["paren_depth"] = max(0, frame["paren_depth"] - 1)
+                frame["preamble"] = False
+                index += 1
+                continue
             if token.text == "{":
                 keyword = self.item_keyword(index)
                 kind = "block"
                 exportable = frame["exportable"]
                 pub_trait = False
-                if keyword >= 0:
+                pub_enum = False
+                pub_enum_variant = False
+                if frame["pub_enum"]:
+                    prev = self.prev_solid(index)
+                    if (
+                        frame["paren_depth"] == 0
+                        and prev >= 0
+                        and self.is_member_ident(self.tokens[prev])
+                        and self.starts_brace_entry(prev)
+                    ):
+                        pub_enum_variant = True
+                    else:
+                        exportable = False
+                elif frame["pub_enum_variant"]:
+                    exportable = False
+                elif keyword >= 0:
                     word = self.tokens[keyword].text
                     if word == "mod":
                         kind = "mod"
@@ -504,12 +587,16 @@ class FileChecker:
                     elif word in {"struct", "enum", "union", "trait"}:
                         exportable = frame["exportable"] and self.bare_pub_item(keyword)
                         pub_trait = word == "trait" and exportable
+                        pub_enum = word == "enum" and exportable
                 self.frames.append(
                     {
                         "kind": kind,
                         "preamble": kind == "mod",
                         "exportable": exportable,
                         "pub_trait": pub_trait,
+                        "pub_enum": pub_enum,
+                        "pub_enum_variant": pub_enum_variant,
+                        "paren_depth": 0,
                     }
                 )
                 index += 1
