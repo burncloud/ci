@@ -428,6 +428,40 @@ jobs:
               /// Child method.
               fn child(&self);
           }
+
+          /// Public enum with variants and struct-variant fields.
+          pub enum Event {
+              /// Unit variant.
+              Start,
+              #[cfg(unix)]
+              /// Attributed tuple variant.
+              Code(i32),
+              /// Struct variant.
+              Detail {
+                  /// Public struct-variant field.
+                  name: &'static str,
+                  #[cfg(unix)]
+                  /// Attributed struct-variant field.
+                  count: u32,
+              },
+              #[doc = "Doc-attr variant."]
+              Attr,
+              #[cfg_attr(unix, doc = "Conditional variant.")]
+              Unix,
+              /// Raw identifier variant.
+              r#type,
+          }
+
+          pub mod enums {
+              /// Nested public enum.
+              pub enum Nested {
+                  /// Nested variant.
+                  Item {
+                      /// Nested field.
+                      value: i32,
+                  },
+              }
+          }
           EOF
           python3 "$root/scripts/check-comments.py" "$pass_comments"
           python3 "$root/scripts/check-comments.py" "$root"
@@ -461,7 +495,23 @@ jobs:
           fail_comments blank-line 'lib.rs:1:' $'/// hidden\n\npub fn f() -> i32 { 1 }\n'
           fail_comments late-inner 'lib.rs:5:' $'mod m {\n    pub fn f() -> i32 {\n        1\n    }\n    //! late\n}\n'
           fail_comments bad-external 'lib.rs:2:' $'pub fn f() -> i32 {\n    // EXTERNAL: http://example.com\n    1\n}\n'
-          fail_comments variant-doc 'lib.rs:2:' $'pub enum E {\n    /// Variant\n    A,\n}\n'
+          fail_comments private-enum-variant 'lib.rs:2:' $'enum E {\n    /// hidden\n    A,\n}\n'
+          fail_comments pub-crate-enum-variant 'lib.rs:2:' $'pub(crate) enum E {\n    /// hidden\n    A,\n}\n'
+          fail_comments private-mod-enum-variant 'lib.rs:3:' $'mod hidden {\n    pub enum E {\n        /// secret\n        A,\n    }\n}\n'
+          fail_comments private-enum-struct-field 'lib.rs:3:' $'enum E {\n    A {\n        /// hidden\n        x: i32,\n    },\n}\n'
+          fail_comments private-mod-enum-struct-field 'lib.rs:4:' $'mod hidden {\n    pub enum E {\n        A {\n            /// secret\n            x: i32,\n        },\n    }\n}\n'
+          fail_comments enum-blank-variant 'lib.rs:2:' $'pub enum E {\n    /// hidden\n\n    A,\n}\n'
+          fail_comments enum-trailing-doc 'lib.rs:3:' $'pub enum E {\n    A,\n    /// stray\n}\n'
+          fail_comments enum-discriminant-val 'lib.rs:2:' $'pub enum E {\n    A = /// hidden\n    FOO,\n}\n'
+          fail_comments enum-discriminant-block 'lib.rs:3:' $'pub enum E {\n    A = {\n        /// hidden\n        pub fn f() -> isize { 1 }\n        f()\n    },\n}\n'
+          fail_comments enum-discriminant-struct 'lib.rs:3:' $'pub enum E {\n    A = Foo {\n        /// hidden\n        x: 1,\n    }.tag(),\n}\n'
+          fail_comments enum-tuple-field 'lib.rs:3:' $'pub enum E {\n    A(\n        /// hidden\n        i32,\n    ),\n}\n'
+          fail_comments enum-struct-field-type 'lib.rs:4:' $'pub enum E {\n    A {\n        x:\n        /// hidden\n        i32,\n    },\n}\n'
+          fail_comments enum-struct-field-block 'lib.rs:4:' $'pub enum E {\n    A {\n        buf: [u8; {\n            /// hidden\n            pub fn f() -> usize { 1 }\n            f()\n        }],\n    },\n}\n'
+          fail_comments private-struct-field 'lib.rs:2:' $'pub struct S {\n    /// hidden\n    x: i32,\n}\n'
+          fail_comments pub-crate-struct-field 'lib.rs:2:' $'pub struct S {\n    /// hidden\n    pub(crate) x: i32,\n}\n'
+          fail_comments private-struct-pub-field 'lib.rs:2:' $'struct S {\n    /// hidden\n    pub x: i32,\n}\n'
+          fail_comments private-tuple-field 'lib.rs:2:' $'pub struct S(\n    /// hidden\n    i32,\n);\n'
           fail_comments doc-attr-private 'lib.rs:1:' $'#[doc = "hidden"]\nfn f() -> i32 { 1 }\n'
           fail_comments cfg-attr-doc-private 'lib.rs:1:' $'#[cfg_attr(unix, doc = "hidden")]\nfn f() -> i32 { 1 }\n'
           fail_comments doc-attr-blank 'lib.rs:1:' $'#[doc = "hidden"]\n\npub fn f() -> i32 { 1 }\n'
@@ -535,30 +585,69 @@ jobs:
           mkdir -p "$good/src" "$good/examples"
           printf '%s\n' '[package]' 'name = "sample"' 'version = "0.1.0"' 'edition = "2021"' > "$good/Cargo.toml"
           cat > "$good/src/lib.rs" <<'EOF'
+          //! Sample crate for clippy and comment self-tests.
+
+          /// Returns the answer.
           #[must_use]
           pub const fn answer() -> i32 {
               7
           }
 
+          /// Primary color.
           #[derive(Clone, Copy)]
           pub enum Color {
+              /// Red channel.
               Red,
+              /// Blue channel.
               Blue,
+              /// Green channel.
               Green,
+              /// Custom channel.
+              Custom {
+                  /// Intensity value.
+                  level: i32,
+              },
           }
 
+          /// Public record with one public field and one private field.
+          pub struct Swatch {
+              /// Visible label.
+              pub label: &'static str,
+              hidden: i32,
+          }
+
+          impl Swatch {
+              /// Builds a swatch.
+              #[must_use]
+              pub const fn new(label: &'static str) -> Self {
+                  Self { label, hidden: 1 }
+              }
+
+              /// Reads the hidden value.
+              #[must_use]
+              pub const fn hidden(&self) -> i32 {
+                  self.hidden
+              }
+          }
+
+          /// Maps a color to a numeric code.
           #[must_use]
           pub const fn code(color: Color) -> i32 {
               match color {
                   Color::Red => 1,
                   Color::Blue => 2,
                   Color::Green => 3,
+                  Color::Custom { level } => level,
               }
           }
 
           #[cfg(test)]
           mod tests {
-              use super::{answer, code, Color};
+              use super::{answer, code, Color, Swatch};
+
+              pub struct UndocumentedTestOnly {
+                  pub field: i32,
+              }
 
               #[allow(dead_code)]
               const fn unused_helper() -> i32 {
@@ -583,10 +672,13 @@ jobs:
 
               #[test]
               fn restriction_lints_are_allowed() {
+                  let sample = UndocumentedTestOnly { field: 1 };
+                  assert_eq!(sample.field, Swatch::new("r").hidden());
                   assert_eq!(maybe(1).unwrap(), 1);
                   assert_eq!(maybe(2).expect("two"), 2);
                   if answer() == 7 {
                       assert_eq!(code(Color::Red), 1);
+                      assert_eq!(code(Color::Custom { level: 4 }), 4);
                   } else {
                       let _ = explode();
                       let _ = later();
@@ -604,8 +696,10 @@ jobs:
           EOF
           printf '%s\n' 'fn main() {}' > "$good/examples/show.rs"
           cargo generate-lockfile --manifest-path "$good/Cargo.toml" >/dev/null
+          python3 "$root/scripts/check-comments.py" "$good"
           good_out=$(bash "$root/scripts/run-clippy.sh" "$good" 2>&1)
-          grep -F -e 'clippy: 非测试 --lib --examples' >/dev/null <<<"$good_out"
+          grep -F -e 'clippy: 库 --lib' >/dev/null <<<"$good_out"
+          grep -F -e 'clippy: 非测试 --examples' >/dev/null <<<"$good_out"
           grep -F -e 'clippy: 测试 --tests' >/dev/null <<<"$good_out"
           echo "PASS clippy good"
 
@@ -663,17 +757,22 @@ jobs:
             echo "PASS clippy ${label}"
           }
 
-          fail_lib unwrap '-D clippy::unwrap-used' $'#[must_use]\npub fn bad() -> i32 { Some(1).unwrap() }\n'
-          fail_lib expect '-D clippy::expect-used' $'#[must_use]\npub fn bad() -> i32 { Some(1).expect("e") }\n'
-          fail_lib panic '-D clippy::panic' $'pub fn bad() { panic!("x"); }\n'
-          fail_lib todo '-D clippy::todo' $'pub fn bad() { todo!("x"); }\n'
-          fail_lib unimplemented '-D clippy::unimplemented' $'pub fn bad() { unimplemented!("x"); }\n'
-          fail_lib wildcard '-D clippy::wildcard-enum-match-arm' $'#[derive(Clone, Copy)]\npub enum Color { Red, Blue, Green }\n#[must_use]\npub const fn code(color: Color) -> i32 {\n    match color { Color::Red => 1, _ => 0 }\n}\n'
-          fail_lib allow '-D clippy::allow-attributes-without-reason' $'#[allow(dead_code)]\nconst fn hidden() -> i32 { 1 }\n#[must_use]\npub const fn answer() -> i32 { 7 }\n'
-          fail_lib dead '-D dead-code' $'const fn hidden() -> i32 { 1 }\n#[must_use]\npub const fn answer() -> i32 { 7 }\n'
-          fail_lib must-use '-D unused-must-use' $'#[must_use]\npub const fn answer() -> i32 { 7 }\npub const fn drop_answer() { answer(); }\n'
-          fail_lib test-dead '-D dead-code' $'#[must_use]\npub const fn answer() -> i32 { 7 }\n#[cfg(test)]\nmod tests {\n    const fn never() -> i32 { 1 }\n    #[test]\n    fn ok() { assert_eq!(super::answer(), 7); }\n}\n'
-          fail_lib test-must-use '-D unused-must-use' $'#[must_use]\npub const fn answer() -> i32 { 7 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn drops() { super::answer(); }\n}\n'
+          fail_lib unwrap '-D clippy::unwrap-used' $'//! Doc.\n/// Bad.\n#[must_use]\npub fn bad() -> i32 { Some(1).unwrap() }\n'
+          fail_lib expect '-D clippy::expect-used' $'//! Doc.\n/// Bad.\n#[must_use]\npub fn bad() -> i32 { Some(1).expect("e") }\n'
+          fail_lib panic '-D clippy::panic' $'//! Doc.\n/// Bad.\npub fn bad() { panic!("x"); }\n'
+          fail_lib todo '-D clippy::todo' $'//! Doc.\n/// Bad.\npub fn bad() { todo!("x"); }\n'
+          fail_lib unimplemented '-D clippy::unimplemented' $'//! Doc.\n/// Bad.\npub fn bad() { unimplemented!("x"); }\n'
+          fail_lib wildcard '-D clippy::wildcard-enum-match-arm' $'//! Doc.\n/// Color.\n#[derive(Clone, Copy)]\npub enum Color {\n    /// Red.\n    Red,\n    /// Blue.\n    Blue,\n    /// Green.\n    Green,\n}\n/// Code.\n#[must_use]\npub const fn code(color: Color) -> i32 {\n    match color { Color::Red => 1, _ => 0 }\n}\n'
+          fail_lib allow '-D clippy::allow-attributes-without-reason' $'//! Doc.\n#[allow(dead_code)]\nconst fn hidden() -> i32 { 1 }\n/// Answer.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n'
+          fail_lib dead '-D dead-code' $'//! Doc.\nconst fn hidden() -> i32 { 1 }\n/// Answer.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n'
+          fail_lib must-use '-D unused-must-use' $'//! Doc.\n/// Answer.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n/// Drop.\npub const fn drop_answer() { answer(); }\n'
+          fail_lib missing-crate-doc '-D missing-docs' $'/// Answer.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n'
+          fail_lib missing-fn-doc '-D missing-docs' $'//! Doc.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n'
+          fail_lib missing-struct-field '-D missing-docs' $'//! Doc.\n/// Record.\npub struct Record {\n    pub value: i32,\n}\n'
+          fail_lib missing-enum-variant '-D missing-docs' $'//! Doc.\n/// Status.\npub enum Status {\n    /// Ready.\n    Ready,\n    Done,\n}\n'
+          fail_lib missing-enum-struct-field '-D missing-docs' $'//! Doc.\n/// Event.\npub enum Event {\n    /// Detail.\n    Detail {\n        code: i32,\n    },\n}\n'
+          fail_lib test-dead '-D dead-code' $'//! Doc.\n/// Answer.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n#[cfg(test)]\nmod tests {\n    const fn never() -> i32 { 1 }\n    #[test]\n    fn ok() { assert_eq!(super::answer(), 7); }\n}\n'
+          fail_lib test-must-use '-D unused-must-use' $'//! Doc.\n/// Answer.\n#[must_use]\npub const fn answer() -> i32 { 7 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn drops() { super::answer(); }\n}\n'
   # 两次调用的 github.workflow 都是本工作流的名字 CI。
   # key 必须不同，组名才分别是 rust-CI-<PR>-self-test 和 rust-CI-<PR>-caller-with，
   # 否则后一次会取消整次运行。
