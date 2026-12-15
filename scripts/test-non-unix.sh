@@ -97,3 +97,33 @@ if ! grep -F -e 'install_exit_signal' >/dev/null <<<"$bad_out"; then
   exit 1
 fi
 echo "PASS counterexample"
+
+# Exercise installation without invoking the runner's real sudo or package manager.
+(
+  tools=$(mktemp -d)
+  trap 'rm -rf "$tools"' EXIT
+  cat >"$tools/sudo" <<'MOCK'
+#!/bin/bash
+set -eu
+echo "$*" >>"$PATH/calls"
+if [[ $2 == install ]]; then
+  /bin/ln -sf /bin/true "$PATH/x86_64-w64-mingw32-gcc"
+  /bin/ln -sf /bin/true "$PATH/x86_64-w64-mingw32-ar"
+fi
+MOCK
+  chmod +x "$tools/sudo"
+  ensure() {
+    PATH="$tools" GITHUB_ACTIONS="$1" RUNNER_ENVIRONMENT="$2" RUNNER_OS=Linux \
+      "$BASH" "$root/scripts/ensure-mingw.sh" >/dev/null
+  }
+  ensure false github-hosted
+  ensure true self-hosted
+  [[ ! -e "$tools/calls" ]]
+  ensure true github-hosted
+  ensure true github-hosted
+  diff -u - "$tools/calls" <<'EXPECTED'
+apt-get update
+apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+EXPECTED
+  echo "PASS mingw-install-once"
+)
