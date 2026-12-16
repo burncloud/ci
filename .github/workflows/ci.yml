@@ -910,7 +910,7 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
           fallback: none
-      - name: Verify 4-shard round-robin completeness and execution
+      - name: Verify 4- and 32-shard round-robin coverage and run the fixture
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
@@ -920,17 +920,19 @@ jobs:
             echo "mutants-shards-self: tests/fixture 预期至少有 1 个突变。" >&2
             exit 1
           fi
-          : > "${tmp}/sharded.txt"
-          for shard in 0 1 2 3; do
-            (cd tests/fixture && cargo mutants --list --sharding round-robin --shard "${shard}/4") >> "${tmp}/sharded.txt"
-          done
           LC_ALL=C sort "${tmp}/full.txt" > "${tmp}/full.sorted"
-          LC_ALL=C sort "${tmp}/sharded.txt" > "${tmp}/sharded.sorted"
-          if ! diff -u "${tmp}/full.sorted" "${tmp}/sharded.sorted"; then
-            echo "mutants-shards-self: 4 分片并集与全量突变集合不一致。" >&2
-            exit 1
-          fi
-          echo "mutants-shards-self: 全量 ${full_count} 个突变与 4 分片 round-robin 并集完全一致。"
+          for count in 4 32; do
+            : > "${tmp}/sharded.txt"
+            for ((shard=0; shard<count; shard++)); do
+              (cd tests/fixture && cargo mutants --list --sharding round-robin --shard "${shard}/${count}") >> "${tmp}/sharded.txt"
+            done
+            LC_ALL=C sort "${tmp}/sharded.txt" > "${tmp}/sharded.sorted"
+            if ! diff -u "${tmp}/full.sorted" "${tmp}/sharded.sorted"; then
+              echo "mutants-shards-self: ${count} 分片有漏项或重复。" >&2
+              exit 1
+            fi
+            echo "mutants-shards-self: 全量 ${full_count} 个突变与 ${count} 分片逐项一致。"
+          done
           for shard in 0 1 2 3; do
             EVENT_NAME=push BASE_SHA="" POSTGRES=false SHARD="$shard" SHARD_COUNT=4 \
               bash scripts/run-mutants.sh tests/fixture
