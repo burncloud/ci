@@ -122,6 +122,15 @@ for s in 0 1 2 3; do
   echo "PASS push-shard-${s}"
 done
 
+for s in {0..31}; do
+  env PATH="${fake_bin}:${PATH}" MOCK_ARGS_FILE="$args_file" MOCK_DB_FILE="$db_file" \
+    EVENT_NAME=merge_group BASE_SHA="" POSTGRES=true DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/postgres' \
+    SHARD="$s" SHARD_COUNT=32 RUNNER_TEMP="$runner_temp" bash "$script" "$repo"
+  expect_lines "router-shard-${s}" "$args_file" \
+    mutants --timeout 120 --sharding round-robin --shard "${s}/32" --caught --unviable
+done
+echo "PASS router-shards"
+
 PATH="${fake_bin}:${PATH}" \
   MOCK_ARGS_FILE="$args_file" \
   MOCK_DB_FILE="$db_file" \
@@ -166,8 +175,11 @@ for needle in \
   "mutants-shard:" \
   "timeout-minutes: 60" \
   "fail-fast: false" \
-  "shard: \${{ fromJSON(github.event_name == 'pull_request' && '[0]' || '[0, 1, 2, 3]') }}" \
-  "SHARD_COUNT: \${{ github.event_name == 'pull_request' && '1' || '4' }}" \
+  "github.event_name == 'pull_request' && '[0]' ||" \
+  "github.repository == 'burncloud/router' && '[$(seq -s, 0 31)]' ||" \
+  "'[0,1,2,3]') }}" \
+  "SHARD: \${{ matrix.shard }}" \
+  "SHARD_COUNT: \${{ strategy.job-total }}" \
   "bash .burncloud-ci/scripts/run-mutants.sh \"\$WORKING_DIRECTORY\"" \
   "needs: mutants-shard" \
   "if: always()" \

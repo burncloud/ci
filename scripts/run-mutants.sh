@@ -51,5 +51,9 @@ if [[ "${EVENT_NAME:-}" == "pull_request" && -n "${BASE_SHA:-}" && "${BASE_SHA:-
   cargo "${args[@]}" --in-diff "$diff_file"
 else
   echo "cargo-mutants: 非 pull request，检查全部突变（分片 ${shard_spec}，策略 round-robin）。"
+  # Router 的长任务逐项记录完成进度，不输出各次测试的原始日志。
+  if [[ "$shard_count" == 32 ]]; then
+    args+=(--caught --unviable)
+  fi
   cargo "${args[@]}"
 fi

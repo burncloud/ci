@@ -547,7 +547,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0]' || '[0, 1, 2, 3]') }}
+        shard: >-
+          ${{ fromJSON(
+            github.event_name == 'pull_request' && '[0]' ||
+            github.repository == 'burncloud/router' && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]' ||
+            '[0,1,2,3]') }}
     services:
       postgres:
         image: ${{ inputs.postgres && 'postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8' || '' }}
@@ -609,7 +613,7 @@ jobs:
           POSTGRES: ${{ inputs.postgres }}
           DATABASE_URL: ${{ inputs.postgres && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
           SHARD: ${{ matrix.shard }}
-          SHARD_COUNT: ${{ github.event_name == 'pull_request' && '1' || '4' }}
+          SHARD_COUNT: ${{ strategy.job-total }}
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
         run: bash .burncloud-ci/scripts/run-mutants.sh "$WORKING_DIRECTORY"
 
