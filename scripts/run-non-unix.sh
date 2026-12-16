@@ -23,6 +23,7 @@ cd "$wd"
 if ! rustup target list --installed | grep -Fxq "$target"; then
   rustup target add "$target"
 fi
+bash "$here/ensure-mingw.sh"
 echo "non-unix: cargo check --locked --workspace --all-features --all-targets --target ${target}"
 cargo check --locked --workspace --all-features --all-targets --target "$target"
 bash "$here/run-clippy.sh" "$wd" "$target"

@@ -236,7 +236,7 @@ jobs:
 
 `rust.yml` 里的 `non-unix` job 直接跑 [`scripts/run-non-unix.sh`](scripts/run-non-unix.sh)，不另起嵌套工作流。默认对所有调用方开启，不读 `inputs.targets`，调用方不用再传 windows 目标。
 
-运行器是 `ubuntu-24.04`。目标是 `x86_64-pc-windows-gnu`（`cfg(not(unix))` 成立）。脚本在目标还没安装时执行 `rustup target add`。`cargo check` 和 `cargo clippy` 都不生成代码、也不链接。对 `tests/fixture` 和只有 `fn main()` 的二进制 crate，这两条命令在没有 `gcc-mingw-w64` 时已经通过，所以这个 job 不安装链接器。
+运行器是 `ubuntu-24.04`。目标是 `x86_64-pc-windows-gnu`（`cfg(not(unix))` 成立）。脚本在目标还没安装时执行 `rustup target add`。即使只执行 `cargo check`，`ring` 等依赖的构建脚本仍需编译目标平台的 C 代码。GitHub 托管的 Linux 运行器缺少 `x86_64-w64-mingw32-gcc` 或 `x86_64-w64-mingw32-ar` 时，脚本通过 apt 安装 `gcc-mingw-w64-x86-64-posix` 并验证这两个工具。本地和自托管运行器需自行准备所需的交叉编译工具。
 
 `cargo check` 与 clippy 都覆盖全部 target，这样集成测试里的 `cfg` 也会被编译。`cargo check` 写成一条：
 
