@@ -525,3 +525,32 @@ for kept in \
   fi
 done
 echo "PASS deploy-outside"
+
+# Use a separate copy of the workflow policy for a tiny, reproducible asset.
+(
+  snapshot=$(new_repo)
+  trusted=$(mktemp -d)
+  trap 'rm -rf "$snapshot" "$trusted"' EXIT
+  cp "$check" "$trusted/"
+  check="$trusted/check-rust-only.sh"
+  asset=web/dioxus/locales/en.json
+  track "$snapshot" "$asset"
+  git -C "$snapshot" ls-files -s >"$trusted/console-web-assets.txt"
+  export GITHUB_REPOSITORY=burncloud/console
+  expect_ok console-approved "$snapshot"
+  GITHUB_REPOSITORY=other/console expect_fail console-fork "$snapshot" "$asset"
+  GITHUB_REPOSITORY=burncloud/next expect_fail console-other-repo "$snapshot" "$asset"
+  git -C "$snapshot" update-index --chmod=+x "$asset"
+  expect_fail console-mode "$snapshot" "$asset"
+  git -C "$snapshot" update-index --chmod=-x "$asset"
+  track "$snapshot" web/dioxus/locales/unlisted.json
+  expect_fail console-unknown "$snapshot" web/dioxus/locales/unlisted.json
+  printf 'changed\n' >>"$snapshot/$asset"
+  git -C "$snapshot" add -- "$asset"
+  expect_fail console-modified "$snapshot" "$asset"
+)
+if [[ $(wc -l <"$root/scripts/console-web-assets.txt") -ne 48 ]] ||
+   grep -Ev $'^100644 [0-9a-f]{40} 0\tweb/dioxus/[a-zA-Z0-9_./-]+$' "$root/scripts/console-web-assets.txt"; then
+  echo 'FAIL: malformed review list for console/web' >&2
+  exit 1
+fi

@@ -59,6 +59,17 @@ toplevel=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || {
   exit 2
 }
 
+# The reviewed list belongs to the reusable workflow, never to the caller.
+asset_list=$(cd "$(dirname "$0")" && pwd)/console-web-assets.txt
+
+reviewed_console_asset() {
+  local entry=$1
+  [[ "${GITHUB_REPOSITORY:-}" == burncloud/console &&
+     "$entry" == "100644 "*$'\t'web/dioxus/* &&
+     "$entry" != *$'\n'* ]] || return 1
+  grep -Fxq -- "$entry" "$asset_list"
+}
+
 allowed() {
   local path=$1
   local base=${path##*/}
@@ -103,7 +114,7 @@ while IFS= read -r -d '' record || [[ -n "$record" ]]; do
   [[ -z "$record" ]] && continue
   mode=${record%% *}
   path=${record#*$'\t'}
-  if [[ "$mode" == "160000" || "$mode" == "120000" ]] || ! allowed "$path"; then
+  if [[ "$mode" == "160000" || "$mode" == "120000" ]] || { ! allowed "$path" && ! reviewed_console_asset "$record"; }; then
     printf 'rust-only: %s\n' "$path"
     hits=1
   fi

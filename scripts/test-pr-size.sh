@@ -318,3 +318,16 @@ if ! grep -F -e 'bash .burncloud-ci/scripts/check-pr-size.sh' >/dev/null "$root/
   exit 1
 fi
 echo "PASS workflow-pull-request-only"
+
+# The same repository and PR cannot reuse the approval for a different diff.
+(
+  export GITHUB_REPOSITORY=burncloud/console GITHUB_REF=refs/pull/39/merge
+  expect_over console-over-1001 "$over_limit" "$base_over_limit" "$head_over_limit" 1001
+  unapproved=$(new_repo)
+  commit "$unapproved" base
+  old=$(git -C "$unapproved" rev-parse HEAD)
+  write_lines "$unapproved/web/dioxus/src/main.rs" 8535
+  commit "$unapproved" different-content
+  new=$(git -C "$unapproved" rev-parse HEAD)
+  expect_over console-other-diff "$unapproved" "$old" "$new" 8535
+)
