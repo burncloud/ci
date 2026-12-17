@@ -325,3 +325,21 @@ expect_exempt lints-fail-exempt "$d" '必须恰好为 workspace = true'
 d=$(case_dir unprotected_rs)
 printf 'modified\tsrc/lib.rs\n' >"${d}/changed"
 expect_ok unprotected-rs "$d"
+
+(
+  export GITHUB_REPOSITORY=burncloud/console GITHUB_REF=refs/pull/39/merge
+  export HEAD_SHA=04315d6548012e6eb85b80db1237e41084abf13f
+  path=web/dioxus/Cargo.toml
+  manifest=$'[package]\nname="burncloud-console-web"\n[lints.rust]\nunsafe_code="forbid"\n'
+  d=$(make_cargo_case console-standalone $'added\t'"$path" "$path" '' "$manifest")
+  expect_ok console-standalone "$d"
+  GITHUB_REPOSITORY=burncloud/next expect_fail console-other-repo "$d" '必须恰好为 workspace = true'
+  GITHUB_REF=refs/pull/40/merge expect_fail console-other-pr "$d" '必须恰好为 workspace = true'
+  HEAD_SHA=other expect_fail console-other-head "$d" '必须恰好为 workspace = true'
+  d=$(make_cargo_case console-weaker $'added\t'"$path" "$path" '' "${manifest/forbid/allow}")
+  expect_fail console-weaker "$d" '必须恰好为 workspace = true'
+  d=$(make_cargo_case console-edit $'modified\t'"$path" "$path" "$manifest" "${manifest/forbid/allow}")
+  expect_fail console-edit "$d" '已有的 [lints]'
+  d=$(make_cargo_case console-patch $'added\t'"$path" "$path" '' "$manifest"$'\n[patch.crates-io]\n')
+  expect_fail console-patch "$d" 'patch 或 replace'
+)

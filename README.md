@@ -208,11 +208,19 @@ jobs:
 
 豁免和 `protected-paths` 同一条件：`github.repository` 与 `job.workflow_repository` 都是 `burncloud/ci` 时只打印不合规文件，退出码仍是 0。其他仓库会失败。
 
+#### Console 的 Dioxus 资源
+
+仅 `burncloud/console` 可以使用 [附件清单](scripts/console-web-assets.txt) 中的 48 个 Git 文件。清单来自共享工作流版本。检查会逐项比对文件模式、对象 ID、暂存区阶段和路径。新增或修改资源后，须对变动项重新审核。其他仓库、符号链接和可执行文件无法复用这些授权。
+
+[Console #39](https://github.com/burncloud/console/pull/39) 首次引入独立包 `web/dioxus/Cargo.toml`。根包没有可继承的工作区配置。仅对该 PR 已审核的提交允许独立包设置 `unsafe_code = "forbid"`。原有的配置修改、依赖覆盖与工作区保护继续执行。
+
 ### 7. PR 大小
 
 `rust.yml` 里的 `pr-size` job 直接跑 [`scripts/check-pr-size.sh`](scripts/check-pr-size.sh)，不另起嵌套工作流。它用 `git -c diff.renames=true diff --numstat <base>...<head>` 统计相对 PR base 的新增加删除行数。计入行数超过 1000 失败，生成文件不计；一个 PR 只做一件事。超过上限时向错误输出打印一条 `::error::`，写明计入行数和上限，并退出 1。小于等于 1000 退出 0。`diff.renames=true` 钉死重命名检测，纯重命名计 0 行，避免在 `diff.renames=false` 时被记成删除加新增。不计入任意目录下的 `Cargo.lock`，以及路径分量恰好为 `supply-chain` 的目录下的文件。这两类是 cargo 和 cargo-vet 生成的锁文件与审查库，不是手写改动。`numstat` 为 `-` 的二进制文件单独列出，不计入行数。打印总行数和每个计入文件的行数。只在 `pull_request` 上运行，`push` 和 `merge_group` 不跑。
 
 调用方 job id 是 `rust` 时，检查名是 `rust / pr-size`。本仓库直接触发时是 `pr-size`，`ci.yml` 里另一次调用是 `caller / pr-size`。#28 上这三条都在 `pull_request` 成功，`integration_id` 是 `15368`，所以写进 [docs/rulesets/ci-main.json](docs/rulesets/ci-main.json)。计入行数超过 1000 失败，生成文件不计；一个 PR 只做一件事。router、billing、template、next、commerce 用的 [docs/rulesets/crate-main.json](docs/rulesets/crate-main.json) 不含这些名字，调用方仓库失败不挡合并。
+
+Console #39 的首次迁移单独记录了 8,535 行的审批。只对该仓库、该 PR、指定基线与提交生效，仍然打印完整计数。更换任何一项将恢复 1,000 行上限。
 
 ### 8. PR 正文
 

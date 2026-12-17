@@ -83,6 +83,7 @@ check_cargo_toml() {
   local before=$2
   local after=$3
   python3 - "$path" "$before" "$after" "$changed" <<'PY'
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -205,6 +206,20 @@ if before_lints is not None and not strict_equal(before_lints, after_lints):
 is_new_member = bool(statuses & {"added", "renamed", "copied"}) or (
     before_empty and not (statuses - {""})
 )
+
+# Console is a single package. Its independently locked Dioxus package cannot
+# inherit workspace lints. Keep the original protections on every later edit.
+if (
+    os.environ.get("GITHUB_REPOSITORY") == "burncloud/console"
+    and os.environ.get("GITHUB_REF") == "refs/pull/39/merge"
+    and os.environ.get("HEAD_SHA") == "04315d6548012e6eb85b80db1237e41084abf13f"
+    and path_str == "web/dioxus/Cargo.toml"
+    and before_empty and statuses == {"added"}
+    and after_doc.get("package", {}).get("name") == "burncloud-console-web"
+    and strict_equal(after_lints, {"rust": {"unsafe_code": "forbid"}})
+):
+    print(f"protected: {path_str} 独立包首次接入，已核对 unsafe_code = forbid")
+    sys.exit(0)
 
 if is_new_member:
     if not is_workspace_lints_only(after_lints):
