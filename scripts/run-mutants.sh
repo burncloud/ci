@@ -40,17 +40,42 @@ cd "$wd"
 shard_spec="${shard}/${shard_count}"
 args=(mutants --timeout 120 --sharding round-robin --shard "$shard_spec")
 
-if [[ "${EVENT_NAME:-}" == "pull_request" && -n "${BASE_SHA:-}" && "${BASE_SHA:-}" != "null" ]]; then
+incremental=false
+if [[ "${GITHUB_REPOSITORY:-}" == "burncloud/router" ]]; then
+  case "${EVENT_NAME:-}" in
+    pull_request|merge_group)
+      if [[ -z "${BASE_SHA:-}" || "$BASE_SHA" == "null" || "$shard_count" != 1 ]]; then
+        echo "cargo-mutants: Router 增量检查需要 BASE_SHA 和单分片。" >&2
+        exit 1
+      fi
+      incremental=true
+      ;;
+    schedule|workflow_dispatch)
+      if [[ "$shard_count" != 32 ]]; then
+        echo "cargo-mutants: Router 全量检查需要 32 分片。" >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "cargo-mutants: 此事件不应启动 Router 分片。" >&2
+      exit 1
+      ;;
+  esac
+elif [[ "${EVENT_NAME:-}" == "pull_request" && -n "${BASE_SHA:-}" && "${BASE_SHA:-}" != "null" ]]; then
+  incremental=true
+fi
+
+if [[ "$incremental" == true ]]; then
   if [[ -z "${RUNNER_TEMP:-}" ]]; then
-    echo "cargo-mutants: pull request 模式下缺少 RUNNER_TEMP。" >&2
+    echo "cargo-mutants: 增量模式下缺少 RUNNER_TEMP。" >&2
     exit 1
   fi
   diff_file="${RUNNER_TEMP}/pr-shard-${shard}.diff"
   git diff --relative "$BASE_SHA" -- . > "$diff_file"
-  echo "cargo-mutants: pull request，使用 --in-diff（分片 ${shard_spec}，策略 round-robin）。"
+  echo "cargo-mutants: 增量检查，使用 --in-diff（分片 ${shard_spec}，策略 round-robin）。"
   cargo "${args[@]}" --in-diff "$diff_file"
 else
-  echo "cargo-mutants: 非 pull request，检查全部突变（分片 ${shard_spec}，策略 round-robin）。"
+  echo "cargo-mutants: 检查全部突变（分片 ${shard_spec}，策略 round-robin）。"
   # Router 的长任务逐项记录完成进度，不输出各次测试的原始日志。
   if [[ "$shard_count" == 32 ]]; then
     args+=(--caught --unviable)

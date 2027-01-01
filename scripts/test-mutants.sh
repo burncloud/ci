@@ -122,12 +122,27 @@ for s in 0 1 2 3; do
   echo "PASS push-shard-${s}"
 done
 
-for s in {0..31}; do
-  env PATH="${fake_bin}:${PATH}" MOCK_ARGS_FILE="$args_file" MOCK_DB_FILE="$db_file" \
-    EVENT_NAME=merge_group BASE_SHA="" POSTGRES=true DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/postgres' \
-    SHARD="$s" SHARD_COUNT=32 RUNNER_TEMP="$runner_temp" bash "$script" "$repo"
-  expect_lines "router-shard-${s}" "$args_file" \
-    mutants --timeout 120 --sharding round-robin --shard "${s}/32" --caught --unviable
+router=(env PATH="${fake_bin}:${PATH}" MOCK_ARGS_FILE="$args_file" MOCK_DB_FILE="$db_file"
+  GITHUB_REPOSITORY=burncloud/router POSTGRES=true RUNNER_TEMP="$runner_temp")
+for event in pull_request merge_group; do
+  "${router[@]}" EVENT_NAME="$event" BASE_SHA="$base_sha" SHARD=0 SHARD_COUNT=1 bash "$script" "$repo"
+  expect_lines "router-${event}" "$args_file" \
+    mutants --timeout 120 --sharding round-robin --shard 0/1 --in-diff "${runner_temp}/pr-shard-0.diff"
+  expect_fail "router-${event}-null-base" 1 "${router[@]}" EVENT_NAME="$event" \
+    BASE_SHA=null SHARD=0 SHARD_COUNT=1 bash "$script" "$repo"
+  expect_fail "router-${event}-full" 1 "${router[@]}" EVENT_NAME="$event" \
+    BASE_SHA="$base_sha" SHARD=0 SHARD_COUNT=32 bash "$script" "$repo"
+done
+
+expect_fail router-push 1 "${router[@]}" EVENT_NAME=push SHARD=0 SHARD_COUNT=32 bash "$script" "$repo"
+for event in schedule workflow_dispatch; do
+  expect_fail "router-${event}-partial" 1 "${router[@]}" EVENT_NAME="$event" \
+    SHARD=0 SHARD_COUNT=1 bash "$script" "$repo"
+  for s in {0..31}; do
+    "${router[@]}" EVENT_NAME="$event" BASE_SHA="" SHARD="$s" SHARD_COUNT=32 bash "$script" "$repo"
+    expect_lines "router-${event}-shard-${s}" "$args_file" \
+      mutants --timeout 120 --sharding round-robin --shard "${s}/32" --caught --unviable
+  done
 done
 echo "PASS router-shards"
 
@@ -173,6 +188,14 @@ expect_fail missing-runner-temp 1 \
 
 for needle in \
   "mutants-shard:" \
+  "if: &mutants-enabled" \
+  "inputs.run-mutants == true &&" \
+  "github.repository != 'burncloud/router' ||" \
+  "github.event_name == 'pull_request' || github.event_name == 'merge_group' ||" \
+  "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'" \
+  "github.repository == 'burncloud/router' && github.event_name == 'merge_group' && '[0]' ||" \
+  "BASE_SHA: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}" \
+  "RUN: *mutants-enabled" \
   "timeout-minutes: 60" \
   "fail-fast: false" \
   "github.event_name == 'pull_request' && '[0]' ||" \
@@ -190,3 +213,14 @@ for needle in \
   fi
 done
 echo "PASS workflow-contract"
+
+# Exercise the actual aggregate step. Unexpected skipped, failed or cancelled shards must fail.
+aggregate="$tmp/aggregate.sh"
+sed -n '/^  mutants:$/,$p' "$workflow" | sed -n '/^        run: |$/,$p' | sed '1d;s/^          //' > "$aggregate"
+grep -Fq SHARD_RESULT "$aggregate"
+env RUN=false SHARD_RESULT=skipped bash "$aggregate"
+env RUN=true SHARD_RESULT=success bash "$aggregate"
+for result in failure cancelled skipped; do
+  expect_fail "aggregate-${result}" 1 env RUN=true SHARD_RESULT="$result" bash "$aggregate"
+done
+expect_fail aggregate-unexpected-run 1 env RUN=false SHARD_RESULT=success bash "$aggregate"

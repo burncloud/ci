@@ -142,7 +142,7 @@ Cursor GitHub App（app id `1210556`，slug `cursor`，来自 `GET /apps/cursor`
 | `wit` | 没有 `wit/`（或 `wit-dir`）就跳过。有目录则对整个目录跑一次 `wasm-tools component wit`。若有基线提交，再用 `git diff` 报告接口差异；没有成熟的 WIT 兼容性工具，差异不因此失败。 |
 | `proptest` | 默认关。打开后没有 `proptest` 依赖则失败；有则 `PROPTEST_CASES=256`。 |
 | `fuzz` | 默认关。打开后没有 `fuzz/Cargo.toml` 或 target 则失败。有则用 `nightly-2026-11-20` 构建并每个目标最多跑 15 秒。`cargo-fuzz` 0.13.2 的 build 子命令没有 `--locked`，所以先 `cargo metadata --locked`。Linux 预编译包是 musl，构建时显式指定 `x86_64-unknown-linux-gnu`，否则会去编 musl 目标。 |
-| `mutants` | 默认关。开启后由 `mutants-shard` 执行 [`scripts/run-mutants.sh`](scripts/run-mutants.sh)（单分片超时 60 分钟、`fail-fast: false`），再由汇总作业 `mutants` 校验全部分片成功（任一分片失败或超时取消均失败，保持检查名不变）。pull request 上用 `git diff --relative` 加 `--in-diff`（1 分片 `0/1`）；非 pull request（如 `main` push、`merge_group`）按 `--sharding round-robin` 跑完整突变集合。默认 4 分片，`burncloud/router` 用 32 分片，逐项记录检出和无法编译的突变。分片总数取自矩阵的 `strategy.job-total`。每个突变测试限时 120 秒，漏检或超时均失败。`postgres` 为 true 时和 `cargo-test` 挂同一套 Postgres，并设置同一个 `DATABASE_URL`。 |
+| `mutants` | 默认关闭。启用后由 `mutants-shard` 执行 [`scripts/run-mutants.sh`](scripts/run-mutants.sh)。PR 使用 1 分片和 `--in-diff`。仅对 `burncloud/router`，合并队列按 `merge_group.base_sha` 做同样的增量检查，日常 push 不启动变异分片，定时与手动事件运行 32 分片全量检查。其他仓库仍对非 PR 事件运行 4 分片全量检查。采用 `--sharding round-robin`，分片总数取自 `strategy.job-total`，每片限时 60 分钟，每次变异限时 120 秒，`fail-fast: false`。汇总作业 `mutants` 接受按策略跳过或全部成功，漏检、超时、取消和意外跳过均失败。普通测试不受此开关影响。 |
 
 `postgres` 是 `rust.yml` 和 `test.yml` 的 `workflow_call` 布尔输入，默认 false。调用方这样打开：
 
