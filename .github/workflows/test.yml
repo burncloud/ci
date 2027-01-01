@@ -541,7 +541,12 @@ jobs:
           done < "${RUNNER_TEMP}/fuzz-targets"
 
   mutants-shard:
-    if: inputs.run-mutants == true
+    # A scheduled full run must not compete with every Router deployment.
+    if: &mutants-enabled >-
+      ${{ inputs.run-mutants == true &&
+          (github.repository != 'burncloud/router' ||
+           github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+           github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -550,6 +555,7 @@ jobs:
         shard: >-
           ${{ fromJSON(
             github.event_name == 'pull_request' && '[0]' ||
+            github.repository == 'burncloud/router' && github.event_name == 'merge_group' && '[0]' ||
             github.repository == 'burncloud/router' && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]' ||
             '[0,1,2,3]') }}
     services:
@@ -609,7 +615,7 @@ jobs:
       - name: cargo mutants
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           POSTGRES: ${{ inputs.postgres }}
           DATABASE_URL: ${{ inputs.postgres && 'postgres://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
           SHARD: ${{ matrix.shard }}
@@ -625,15 +631,15 @@ jobs:
     steps:
       - name: Verify mutants shards
         env:
-          RUN: ${{ inputs.run-mutants }}
+          RUN: *mutants-enabled
           SHARD_RESULT: ${{ needs.mutants-shard.result }}
         run: |
           set -euo pipefail
-          if [[ "$RUN" != "true" ]]; then
-            echo "cargo-mutants: 输入 run-mutants=false，跳过。"
+          if [[ "$RUN" != "true" && "$SHARD_RESULT" == "skipped" ]]; then
+            echo "cargo-mutants: 当前输入或事件无需变异测试，跳过。"
             exit 0
           fi
-          if [[ "$SHARD_RESULT" != "success" ]]; then
+          if [[ "$RUN" != "true" || "$SHARD_RESULT" != "success" ]]; then
             echo "cargo-mutants: mutants-shard 未全部成功（result=${SHARD_RESULT}）。" >&2
             exit 1
           fi
